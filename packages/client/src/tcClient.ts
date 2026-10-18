@@ -188,7 +188,11 @@ export class TcClient implements TcHttp {
       typeof body === "object" && body !== null && "message" in body
         ? String((body as { message: unknown }).message)
         : "Http error";
-    throw new TcClientError(response.status, message);
+    const errs =
+      typeof body === "object" && body !== null && "errors" in body
+        ? " " + JSON.stringify((body as { errors: unknown }).errors)
+        : "";
+    throw new TcClientError(response.status, message + errs);
   }
 
   private async send(

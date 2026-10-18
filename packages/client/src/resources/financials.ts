@@ -40,16 +40,41 @@ export class FinancialsClient {
     return one ? parseTransaction(one) : null;
   }
 
+  /**
+   * Create a property income/expense the way the web app does:
+   * POST /landlord/transactions with a flat (non-JSON:API) body, the line in a
+   * `transactions` array, MM/dd/yyyy dates and the payee/payer as `client.id`.
+   * (POST /transactions is read-only and returns 405.)
+   */
   async createTransaction(
     attributes: Record<string, unknown>,
     signal?: AbortSignal,
-  ): Promise<TcTransaction | null> {
-    const payload = await this.http.request("POST", "/transactions", {
-      body: jsonApiBody("transaction", attributes),
-      signal,
-    });
-    const one = parseJsonApiOne(payload);
-    return one ? parseTransaction(one) : null;
+  ): Promise<unknown> {
+    const a = attributes;
+    let date = a["date"];
+    const iso = typeof date === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
+    if (iso) date = `${iso[2]}/${iso[3]}/${iso[1]}`;
+    const isExpense = a["category"] === "expense";
+    const line: Record<string, unknown> = {
+      account_id: a["account_id"],
+      date,
+      amount: a["amount"],
+      details: a["details"] ?? a["name"] ?? null,
+      files: [],
+      is_public: true,
+    };
+    const body: Record<string, unknown> = {
+      category: a["category"],
+      section: isExpense ? "property_expense" : "property_income",
+      currency: a["currency"] ?? "USD",
+      property_id: a["property_id"] ?? null,
+      unit_id: a["unit_id"] ?? null,
+      item_category: null,
+      transactions: [line],
+    };
+    if (a["client_id"] !== undefined) body["client"] = { id: a["client_id"] };
+    const payload = await this.http.request("POST", "/landlord/transactions", { body, signal });
+    return Array.isArray(payload) ? payload[0] ?? null : payload;
   }
 
   async updateTransaction(
