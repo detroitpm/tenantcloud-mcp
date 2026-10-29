@@ -238,7 +238,10 @@ export class TcClient implements TcHttp {
     };
 
     const init: RequestInit = { method, headers, signal: signal ?? null };
-    if (body !== undefined && method !== "GET") {
+    if (body instanceof FormData) {
+      // fetch sets the multipart Content-Type (with boundary) itself
+      init.body = body;
+    } else if (body !== undefined && method !== "GET") {
       headers["Content-Type"] = "application/json";
       init.body = typeof body === "string" ? body : JSON.stringify(body);
     }

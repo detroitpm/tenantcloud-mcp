@@ -5,6 +5,7 @@
  * Endpoints:
  *   GET/POST   /maintenance_requests
  *   GET/PATCH/DELETE /maintenance_requests/{id}
+ *   PATCH      /maintenance_requests/{id} with plain `{files:[{id: "<string>"}]}` sets attachments
  *   POST       /maintenance_requests/validate
  *   POST       /maintenance_requests/{id}/resolve
  *   GET        /maintenance_requests/{id}/print
@@ -156,11 +157,14 @@ export class MaintenanceClient {
     attributes: Record<string, unknown>,
     signal?: AbortSignal,
   ): Promise<TcMaintenanceRequest | null> {
-    const payload = await this.http.request("POST", "/maintenance_requests", {
-      body: jsonApiBody("maintenance_request", attributes),
+    // Creation wants a plain body (a JSON:API body is ignored and fails
+    // validation) with category_id, numeric priority and initiated_at.
+    const payload = (await this.http.request("POST", "/maintenance_requests", {
+      body: { tenants: [], ...attributes },
       signal,
-    });
-    const one = parseJsonApiOne(payload);
+    })) as Record<string, unknown> | null;
+    if (!payload) return null;
+    const one = "data" in payload ? parseJsonApiOne(payload) : payload;
     return one ? parseMaintenanceRequest(one) : null;
   }
 
@@ -175,6 +179,30 @@ export class MaintenanceClient {
     });
     const one = parseJsonApiOne(payload);
     return one ? parseMaintenanceRequest(one) : null;
+  }
+
+  /** IDs of the files currently attached to a request. */
+  async fileIds(id: number, signal?: AbortSignal): Promise<number[]> {
+    // The single-request endpoint returns a flat object with a `files` array
+    const payload = (await this.http.request("GET", `/maintenance_requests/${id}`, { signal })) as {
+      files?: Array<{ id?: unknown }> | null;
+    };
+    return (payload.files ?? []).map((f) => toNumber(f.id ?? 0)).filter((n) => n > 0);
+  }
+
+  /**
+   * Attach already-uploaded files (see FilesClient.upload) to a request,
+   * keeping the ones already there. TenantCloud treats `files` as the full
+   * list, and wants a plain body here rather than JSON:API.
+   */
+  async attachFiles(id: number, fileIds: number[], signal?: AbortSignal): Promise<number[]> {
+    const existing = await this.fileIds(id, signal);
+    const all = [...new Set([...existing, ...fileIds])];
+    await this.http.request("PATCH", `/maintenance_requests/${id}`, {
+      body: { files: all.map((fileId) => ({ id: String(fileId) })) },
+      signal,
+    });
+    return this.fileIds(id, signal);
   }
 
   async delete(id: number, signal?: AbortSignal): Promise<void> {

@@ -272,6 +272,7 @@ under ~1000 characters, and a single thread caps at ~15 outbound messages.
 - \`create_maintenance_request\` (\`title\`, \`text\`, \`propertyId\`, \`priority\`, ...)
 - \`update_maintenance_request\` (\`id\`, ...) / \`resolve_maintenance_request\` (\`id\`)
 - \`add_maintenance_material\` (\`requestId\`, \`name\`, \`cost\`)
+- \`attach_maintenance_file\` (\`id\` plus one of \`filePath\` (local only), \`url\`, or \`base64Data\` + \`fileName\`) - upload a photo/video/document onto a request; existing attachments are kept
 - \`list_inspections\`
 
 ### Financials

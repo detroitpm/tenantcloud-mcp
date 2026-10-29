@@ -14,7 +14,7 @@ import { toNumber } from "../json.js";
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 export interface RequestOptions {
-  /** JSON-serializable request body; sent as `application/json`. */
+  /** JSON-serializable request body, sent as `application/json`; a FormData body is sent as multipart. */
   body?: unknown;
   /** Extra query parameters appended to the path. */
   query?: Record<string, string | number | boolean | undefined | null> | undefined;

@@ -3,6 +3,7 @@
  *
  * Endpoints:
  *   GET    /files (+ /{id}, /statistics, /sorting)
+ *   POST   /files (multipart upload; the file is unattached until linked)
  *   DELETE /files/{id}
  *   POST   /messenger/file/{id}/archive (archive is messenger-scoped)
  *
@@ -78,6 +79,27 @@ export class FilesClient {
 
   statistics(signal?: AbortSignal): Promise<unknown> {
     return this.http.request("GET", "/files/statistics", { signal });
+  }
+
+  /**
+   * Upload a file. TenantCloud rejects files under 1 KB. The returned file has
+   * no parent until it is linked to something (e.g. a maintenance request).
+   * `type` is TenantCloud's file category; 8 is what maintenance photos use.
+   */
+  async upload(
+    data: Uint8Array,
+    fileName: string,
+    options: { mimeType?: string | undefined; type?: number | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<TcFile> {
+    const form = new FormData();
+    form.append("file", new Blob([data], { type: options.mimeType ?? "application/octet-stream" }), fileName);
+    form.append("type", String(options.type ?? 8));
+    const payload = (await this.http.request("POST", "/files", { body: form, signal: options.signal })) as Record<
+      string,
+      unknown
+    >;
+    // Upload responses are a bare attributes object, not a JSON:API document
+    return parseFile(payload);
   }
 
   async delete(id: number, signal?: AbortSignal): Promise<void> {

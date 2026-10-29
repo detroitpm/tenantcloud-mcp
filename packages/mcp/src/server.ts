@@ -25,6 +25,11 @@ export interface ServerOptions {
    * interactive browser sign-in and resolves true once tokens were obtained.
    */
   interactiveLogin?: (() => Promise<boolean>) | undefined;
+  /**
+   * Lets tools read files from this machine's disk (e.g. attaching a photo by
+   * path). Only the local stdio server sets it; the hosted server must not.
+   */
+  allowLocalFiles?: boolean | undefined;
 }
 
 export function createServer(client: TcClient, options: ServerOptions = {}): McpServer {
@@ -283,7 +288,7 @@ export function createServer(client: TcClient, options: ServerOptions = {}): Mcp
 
   // Messaging, maintenance, financials, leasing, and the generic escape hatch.
   registerMessagingTools(server, client);
-  registerMaintenanceTools(server, client, cache);
+  registerMaintenanceTools(server, client, cache, { allowLocalFiles: options.allowLocalFiles === true });
   registerFinancialsTools(server, client, cache);
   registerLeasingTools(server, client, cache);
   registerProductivityTools(server, client);
@@ -418,7 +423,7 @@ export async function runServer(tokenProvider: TcAuthTokenProvider): Promise<voi
     typeof loginCapable.interactiveLogin === "function"
       ? async () => (await loginCapable.interactiveLogin!()) != null
       : undefined;
-  const server = createServer(new TcClient(tokenProvider), { interactiveLogin });
+  const server = createServer(new TcClient(tokenProvider), { interactiveLogin, allowLocalFiles: true });
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }

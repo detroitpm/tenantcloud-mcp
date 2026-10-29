@@ -1,11 +1,40 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { z } from "zod";
-import type { TcClient } from "tenantcloud-client";
+import { maintenancePriorityCode, type TcClient } from "tenantcloud-client";
 import type { EntityCache } from "../entityCache.js";
 import { enrich } from "../entityEnricher.js";
 import { compact, maxResultsParam, pageParam, toolError, toolSuccess } from "./helpers.js";
 
-export function registerMaintenanceTools(server: McpServer, client: TcClient, cache: EntityCache): void {
+const MIME_BY_EXT: Record<string, string> = {
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  gif: "image/gif",
+  webp: "image/webp",
+  heic: "image/heic",
+  pdf: "application/pdf",
+  mp4: "video/mp4",
+  mov: "video/quicktime",
+  doc: "application/msword",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  xls: "application/vnd.ms-excel",
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  txt: "text/plain",
+};
+
+function mimeFor(fileName: string, fallback?: string | null): string {
+  const ext = fileName.split(".").pop()?.toLowerCase() ?? "";
+  return MIME_BY_EXT[ext] ?? fallback ?? "application/octet-stream";
+}
+
+export function registerMaintenanceTools(
+  server: McpServer,
+  client: TcClient,
+  cache: EntityCache,
+  options: { allowLocalFiles?: boolean } = {},
+): void {
   server.registerTool(
     "list_maintenance_requests",
     {
@@ -71,8 +100,12 @@ export function registerMaintenanceTools(server: McpServer, client: TcClient, ca
         text: z.string().optional().describe("Detailed description"),
         propertyId: z.number().int().optional().describe("Property ID the request is for"),
         clientId: z.number().int().optional().describe("Tenant/contact ID who reported it"),
-        categoryId: z.number().int().optional().describe("Category ID"),
-        priority: z.string().optional().describe("Priority: low, normal, high, critical"),
+        categoryId: z
+          .number()
+          .int()
+          .optional()
+          .describe("Category ID (default 26 = Household / Other; see GET /workorders/categories)"),
+        priority: z.string().optional().describe("Priority: low, normal (default), high, critical"),
         assigneeId: z.number().int().optional().describe("Assignee (professional/team member) ID"),
         due: z.string().optional().describe("Due date (YYYY-MM-DD)"),
       },
@@ -85,10 +118,11 @@ export function registerMaintenanceTools(server: McpServer, client: TcClient, ca
             text,
             property_id: propertyId,
             client_id: clientId,
-            category_id: categoryId,
-            priority,
+            category_id: categoryId ?? 26,
+            priority: maintenancePriorityCode(priority ?? "normal") ?? 2,
             assignee_id: assigneeId,
             due,
+            initiated_at: new Date().toISOString().slice(0, 10),
           }),
         );
         return toolSuccess({ created: true, request: created });
@@ -122,6 +156,75 @@ export function registerMaintenanceTools(server: McpServer, client: TcClient, ca
           compact({ title, text, status, priority, assignee_id: assigneeId, due }),
         );
         return toolSuccess({ updated: true, request: updated });
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "attach_maintenance_file",
+    {
+      description:
+        "Upload a photo, video or document and attach it to a maintenance request. Existing attachments are kept. " +
+        "Give exactly one source: " +
+        (options.allowLocalFiles ? "filePath (a file on this computer), " : "") +
+        "url (a public http(s) link to download), or base64Data (the file's contents) with fileName. " +
+        "Files must be at least 1 KB.",
+      inputSchema: {
+        id: z.number().int().describe("Maintenance request ID"),
+        ...(options.allowLocalFiles
+          ? { filePath: z.string().optional().describe("Absolute path of a file on this computer") }
+          : {}),
+        url: z.string().optional().describe("Public http(s) link to the file"),
+        base64Data: z.string().optional().describe("The file's contents, base64-encoded"),
+        fileName: z
+          .string()
+          .optional()
+          .describe("Name to show in TenantCloud, with extension (e.g. leak.jpg). Required with base64Data."),
+      },
+    },
+    async (args) => {
+      const { id, url, base64Data } = args;
+      const filePath = options.allowLocalFiles ? (args as { filePath?: string }).filePath : undefined;
+      try {
+        const sources = [filePath, url, base64Data].filter((v) => v !== undefined && v !== "");
+        if (sources.length !== 1) {
+          return toolError("Give exactly one of filePath, url or base64Data");
+        }
+
+        let data: Uint8Array;
+        let fileName = args.fileName;
+        let mimeType: string | null = null;
+        if (filePath) {
+          data = await readFile(filePath);
+          fileName ??= basename(filePath);
+        } else if (url) {
+          if (!/^https?:\/\//i.test(url)) return toolError("url must start with http:// or https://");
+          const response = await fetch(url);
+          if (!response.ok) return toolError(`Download failed: HTTP ${response.status}`);
+          data = new Uint8Array(await response.arrayBuffer());
+          mimeType = response.headers.get("content-type")?.split(";")[0] ?? null;
+          fileName ??= basename(new URL(url).pathname) || "attachment";
+        } else {
+          if (!fileName) return toolError("fileName is required with base64Data");
+          data = Buffer.from(base64Data!, "base64");
+        }
+        if (data.byteLength < 1024) {
+          return toolError("TenantCloud rejects files under 1 KB");
+        }
+
+        const file = await client.files.upload(data, fileName!, { mimeType: mimeFor(fileName!, mimeType) });
+        const attached = await client.maintenance.attachFiles(id, [file.id]);
+        if (!attached.includes(file.id)) {
+          return toolError(`Uploaded file ${file.id} but it did not attach to request ${id}`);
+        }
+        return toolSuccess({
+          attached: true,
+          requestId: id,
+          file: { id: file.id, name: file.name, size: file.size },
+          totalFilesOnRequest: attached.length,
+        });
       } catch (error) {
         return toolError(error);
       }

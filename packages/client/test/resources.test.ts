@@ -135,10 +135,9 @@ describe("parsers", () => {
 });
 
 describe("TcClient write paths", () => {
-  it("POSTs a JSON:API create body for maintenance requests", async () => {
-    const fetchMock = vi.fn().mockResolvedValue(
-      jsonResponse({ data: { type: "maintenance_request", id: "77", attributes: { title: "X" } } }, 201),
-    );
+  it("POSTs a plain create body for maintenance requests", async () => {
+    // The live API answers with a flat object, not a JSON:API document
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: 77, title: "X", property_id: 10 }, 201));
     const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
 
     const created = await client.maintenance.create({ title: "X", property_id: 10 });
@@ -148,9 +147,30 @@ describe("TcClient write paths", () => {
     expect(url).toBe("https://api.tenantcloud.com/maintenance_requests");
     expect(init.method).toBe("POST");
     expect(init.headers["Content-Type"]).toBe("application/json");
-    expect(JSON.parse(init.body as string)).toEqual({
-      data: { type: "maintenance_request", attributes: { title: "X", property_id: 10 } },
-    });
+    expect(JSON.parse(init.body as string)).toEqual({ tenants: [], title: "X", property_id: 10 });
+  });
+
+  it("uploads a file as multipart and attaches it while keeping existing files", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ id: 500, name: "a.pdf", size: 2048 }, 201))
+      .mockResolvedValueOnce(jsonResponse({ id: 9, files: [{ id: 400 }] }))
+      .mockResolvedValueOnce(jsonResponse({ id: 9 }))
+      .mockResolvedValueOnce(jsonResponse({ id: 9, files: [{ id: 400 }, { id: 500 }] }));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+
+    const file = await client.files.upload(new Uint8Array(2048), "a.pdf", { mimeType: "application/pdf" });
+    expect(file.id).toBe(500);
+    const [, uploadInit] = fetchMock.mock.calls[0]!;
+    expect(uploadInit.body).toBeInstanceOf(FormData);
+    expect(uploadInit.headers["Content-Type"]).toBeUndefined();
+
+    const ids = await client.maintenance.attachFiles(9, [500]);
+    expect(ids).toEqual([400, 500]);
+    const [patchUrl, patchInit] = fetchMock.mock.calls[2]!;
+    expect(patchUrl).toBe("https://api.tenantcloud.com/maintenance_requests/9");
+    expect(patchInit.method).toBe("PATCH");
+    expect(JSON.parse(patchInit.body as string)).toEqual({ files: [{ id: "400" }, { id: "500" }] });
   });
 
   it("PATCHes a transaction with an id in the body", async () => {
