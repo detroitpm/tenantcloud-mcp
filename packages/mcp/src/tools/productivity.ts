@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { TcClient } from "tenantcloud-client";
+import { type TcClient, toIsoDate } from "tenantcloud-client";
 import { compact, pageParam, toolError, toolSuccess } from "./helpers.js";
 
 export function registerProductivityTools(server: McpServer, client: TcClient): void {
@@ -31,7 +31,7 @@ export function registerProductivityTools(server: McpServer, client: TcClient): 
       description: "Create a to-do task / reminder. remindDate is required.",
       inputSchema: {
         title: z.string().describe("Task title"),
-        remindDate: z.string().describe("Reminder date (YYYY-MM-DD), required"),
+        remindDate: z.string().describe("Reminder date (MM/DD/YYYY), required"),
         text: z.string().optional().describe("Task details"),
         isFullDay: z.boolean().optional().describe("All-day task (default true)"),
       },
@@ -83,17 +83,17 @@ export function registerProductivityTools(server: McpServer, client: TcClient): 
   server.registerTool(
     "list_calendar_events",
     {
-      description: "List calendar events. Optionally pass a date range via from/to (YYYY-MM-DD).",
+      description: "List calendar events. Optionally pass a date range via from/to (MM/DD/YYYY).",
       inputSchema: {
-        from: z.string().optional().describe("Range start (YYYY-MM-DD)"),
-        to: z.string().optional().describe("Range end (YYYY-MM-DD)"),
+        from: z.string().optional().describe("Range start (MM/DD/YYYY)"),
+        to: z.string().optional().describe("Range end (MM/DD/YYYY)"),
       },
     },
     async ({ from, to }) => {
       try {
         const query: Record<string, string> = {};
-        if (from !== undefined) query["filter[from]"] = from;
-        if (to !== undefined) query["filter[to]"] = to;
+        if (from !== undefined) query["filter[from]"] = toIsoDate(from) ?? from;
+        if (to !== undefined) query["filter[to]"] = toIsoDate(to) ?? to;
         return toolSuccess(await client.productivity.listCalendarEvents({ query }));
       } catch (error) {
         return toolError(error);
@@ -159,7 +159,7 @@ export function registerProductivityTools(server: McpServer, client: TcClient): 
         text: z.string().describe("Note text"),
         entityType: timelineEntityType,
         entityId: z.number().int().describe("Entity ID"),
-        remindDate: z.string().optional().describe("Optional reminder date (YYYY-MM-DD)"),
+        remindDate: z.string().optional().describe("Optional reminder date (MM/DD/YYYY)"),
       },
     },
     async ({ text, entityType, entityId, remindDate }) => {

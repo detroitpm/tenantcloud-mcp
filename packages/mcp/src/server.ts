@@ -35,7 +35,14 @@ export interface ServerOptions {
 export function createServer(client: TcClient, options: ServerOptions = {}): McpServer {
   const cache = new EntityCache(client);
 
-  const server = new McpServer({ name: "tc-mcp", version: VERSION });
+  const server = new McpServer(
+    { name: "tc-mcp", version: VERSION },
+    {
+      instructions:
+        "TenantCloud dates are always MM/DD/YYYY (e.g. 11/05/2026), in every tool argument and every tc_request body. " +
+        "Never use YYYY-MM-DD. If TenantCloud rejects a date, re-send it as MM/DD/YYYY rather than trying other formats.",
+    },
+  );
 
   if (options.interactiveLogin) {
     const interactiveLogin = options.interactiveLogin;

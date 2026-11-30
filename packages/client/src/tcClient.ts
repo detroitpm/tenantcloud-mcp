@@ -1,6 +1,6 @@
 import type { TcAuthTokenProvider } from "./auth.js";
 import { TcClientError } from "./errors.js";
-import { pick, toNumber } from "./json.js";
+import { pick, tcDatesInBody, toNumber } from "./json.js";
 import {
   parseContact,
   parseLease,
@@ -243,8 +243,19 @@ export class TcClient implements TcHttp {
       init.body = body;
     } else if (body !== undefined && method !== "GET") {
       headers["Content-Type"] = "application/json";
-      init.body = typeof body === "string" ? body : JSON.stringify(body);
+      const parsed = typeof body === "string" ? parseJsonOrKeep(body) : body;
+      init.body = typeof parsed === "string" ? parsed : JSON.stringify(tcDatesInBody(parsed));
     }
     return init;
+  }
+}
+
+/** A raw string body is re-serialised only when it is a JSON object or array; anything else is sent as-is. */
+function parseJsonOrKeep(body: string): unknown {
+  try {
+    const parsed: unknown = JSON.parse(body);
+    return typeof parsed === "object" && parsed !== null ? parsed : body;
+  } catch {
+    return body;
   }
 }

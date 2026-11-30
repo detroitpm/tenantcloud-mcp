@@ -107,7 +107,7 @@ export function registerMaintenanceTools(
           .describe("Category ID (default 26 = Household / Other; see GET /workorders/categories)"),
         priority: z.string().optional().describe("Priority: low, normal (default), high, critical"),
         assigneeId: z.number().int().optional().describe("Assignee (professional/team member) ID"),
-        due: z.string().optional().describe("Due date (YYYY-MM-DD)"),
+        due: z.string().optional().describe("Due date (MM/DD/YYYY)"),
       },
     },
     async ({ title, text, propertyId, clientId, categoryId, priority, assigneeId, due }) => {
@@ -146,7 +146,7 @@ export function registerMaintenanceTools(
           .describe("New status: new, in_progress, resolved, archived, canceled, in_review"),
         priority: z.string().optional().describe("Priority: low, normal, high, critical"),
         assigneeId: z.number().int().optional(),
-        due: z.string().optional().describe("Due date (YYYY-MM-DD)"),
+        due: z.string().optional().describe("Due date (MM/DD/YYYY)"),
       },
     },
     async ({ id, title, text, status, priority, assigneeId, due }) => {

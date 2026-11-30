@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { TcClient } from "tenantcloud-client";
+import { toIsoDate, type TcClient } from "tenantcloud-client";
 import type { EntityCache } from "../entityCache.js";
 import { enrich } from "../entityEnricher.js";
 import { compact, pageParam, toolError, toolSuccess } from "./helpers.js";
@@ -55,7 +55,7 @@ export function registerFinancialsTools(server: McpServer, client: TcClient, cac
       inputSchema: {
         amount: z.number().describe("Amount (dollars)"),
         category: z.string().describe("income, expense, refund, credits, or liability"),
-        date: z.string().describe("Transaction date (YYYY-MM-DD)"),
+        date: z.string().describe("Transaction date (MM/DD/YYYY)"),
         name: z.string().optional().describe("Line-item name / detail"),
         details: z.string().optional().describe("Description"),
         propertyId: z.number().int().optional(),
@@ -95,7 +95,7 @@ export function registerFinancialsTools(server: McpServer, client: TcClient, cac
         amount: z.number().optional(),
         name: z.string().optional(),
         details: z.string().optional(),
-        date: z.string().optional().describe("YYYY-MM-DD"),
+        date: z.string().optional().describe("MM/DD/YYYY"),
         status: z.string().optional(),
       },
     },
@@ -210,13 +210,18 @@ export function registerFinancialsTools(server: McpServer, client: TcClient, cac
         "statement: every company-level line (not tied to a property, e.g. General Expense: Software, Salary) and " +
         "every Management fees line charged to owners' properties. amountDue is billed, amountPaid is paid.",
       inputSchema: {
-        startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("First date, YYYY-MM-DD"),
-        endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Last date, YYYY-MM-DD"),
+        startDate: z.string().describe("First date, MM/DD/YYYY"),
+        endDate: z.string().describe("Last date, MM/DD/YYYY"),
         basis: z.enum(["cash", "accrual"]).optional().describe("Accounting basis (default cash)"),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ startDate, endDate, basis }) => {
+    async (args) => {
+      const { basis } = args;
+      // The report filters want MM/DD/YYYY; accept any spelling from the caller
+      const startDate = toIsoDate(args.startDate);
+      const endDate = toIsoDate(args.endDate);
+      if (!startDate || !endDate) return toolError("startDate and endDate must be dates, e.g. 11/05/2026");
       try {
         type Report = {
           data?: Array<{ attributes?: Record<string, unknown> }>;
@@ -273,12 +278,17 @@ export function registerFinancialsTools(server: McpServer, client: TcClient, cac
         "between startDate and endDate inclusive, newest first. Voided transactions are left out.",
       inputSchema: {
         accountIds: z.array(z.number().int()).min(1).max(50).describe("Account IDs to include"),
-        startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("First date, YYYY-MM-DD"),
-        endDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).describe("Last date, YYYY-MM-DD"),
+        startDate: z.string().describe("First date, MM/DD/YYYY"),
+        endDate: z.string().describe("Last date, MM/DD/YYYY"),
       },
       annotations: { readOnlyHint: true },
     },
-    async ({ accountIds, startDate, endDate }) => {
+    async (args) => {
+      const { accountIds } = args;
+      // The report filters want MM/DD/YYYY; accept any spelling from the caller
+      const startDate = toIsoDate(args.startDate);
+      const endDate = toIsoDate(args.endDate);
+      if (!startDate || !endDate) return toolError("startDate and endDate must be dates, e.g. 11/05/2026");
       try {
         const filters = accountIds.map((id) => `filter[account_id][]=${id}`).join("&");
         type Page = {

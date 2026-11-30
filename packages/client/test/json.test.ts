@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   labelPropertyKeyType,
+  tcDatesInBody,
+  toIsoDate,
+  toTcDate,
   maintenancePriorityCode,
   maintenanceStatusCode,
   parseLeaseStatus,
@@ -275,5 +278,41 @@ describe("contact email/phone validation", () => {
 
     expect(validEmails(contact)).toEqual(["john@example.com", "jane@foo.org"]);
     expect(validPhones(contact)).toEqual(["5551234567"]);
+  });
+});
+
+describe("TenantCloud date normalisation", () => {
+  it("turns any common date spelling into MM/DD/YYYY", () => {
+    expect(toTcDate("2026-11-05")).toBe("11/05/2026");
+    expect(toTcDate("2026-11-5")).toBe("11/05/2026");
+    expect(toTcDate("11/5/2026")).toBe("11/05/2026");
+    expect(toTcDate("11-05-26")).toBe("11/05/2026");
+    expect(toTcDate("Nov 5, 2026")).toBe("11/05/2026");
+    expect(toTcDate("2026-11-05T00:00:00Z")).toBe("11/05/2026");
+    expect(toTcDate("not a date")).toBeNull();
+    expect(toTcDate("2026-13-01")).toBeNull();
+  });
+
+  it("gives report filters YYYY-MM-DD", () => {
+    expect(toIsoDate("11/05/2026")).toBe("2026-11-05");
+    expect(toIsoDate("2026-11-05")).toBe("2026-11-05");
+  });
+
+  it("rewrites only date-only strings in a write body", () => {
+    expect(
+      tcDatesInBody({
+        payments: [{ date: "2026-11-05", amount: 950, details: "Paid 2026-11-05 by check" }],
+        due: "11/5/2026",
+        initiated_at: "2026-11-05T14:30:00Z",
+        title: "Fix 2026-11-05",
+        id: 2026,
+      }),
+    ).toEqual({
+      payments: [{ date: "11/05/2026", amount: 950, details: "Paid 2026-11-05 by check" }],
+      due: "11/05/2026",
+      initiated_at: "2026-11-05T14:30:00Z",
+      title: "Fix 2026-11-05",
+      id: 2026,
+    });
   });
 });

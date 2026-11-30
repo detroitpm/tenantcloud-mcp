@@ -36,6 +36,67 @@ export function toBoolean(value: unknown): boolean {
 }
 
 const SLASH_DATE = /^\s*(\d{1,2})\/(\d{1,2})\/(\d{4})\s*$/;
+
+// Date-only strings in any common numeric form: 2026-11-05, 2026-11-5,
+// 11/05/2026, 11/5/26, 11-05-2026. Anything else (times, free text) is left alone.
+const LOOSE_ISO_DATE = /^\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*$/;
+const LOOSE_US_DATE = /^\s*(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\s*$/;
+
+function dateParts(value: string, allowWords: boolean): [number, number, number] | null {
+  let m = LOOSE_ISO_DATE.exec(value);
+  if (m) return [Number(m[1]), Number(m[2]), Number(m[3])];
+  m = LOOSE_US_DATE.exec(value);
+  if (m) {
+    const y = m[3]!.length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    return [y, Number(m[1]), Number(m[2])];
+  }
+  // "Nov 5, 2026", "November 5 2026", an ISO datetime: only for explicit date params
+  if (allowWords && /\d{4}/.test(value)) {
+    const t = Date.parse(value.trim());
+    if (!Number.isNaN(t)) {
+      const d = new Date(t);
+      return /T\d/.test(value)
+        ? [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()]
+        : [d.getFullYear(), d.getMonth() + 1, d.getDate()];
+    }
+  }
+  return null;
+}
+
+function validParts(p: [number, number, number] | null): p is [number, number, number] {
+  return p !== null && p[1] >= 1 && p[1] <= 12 && p[2] >= 1 && p[2] <= 31;
+}
+
+const pad = (n: number) => String(n).padStart(2, "0");
+
+/** Any common date spelling -> TenantCloud's MM/DD/YYYY, or null if it isn't a date. */
+export function toTcDate(value: string): string | null {
+  const p = dateParts(value, true);
+  return validParts(p) ? `${pad(p[1])}/${pad(p[2])}/${p[0]}` : null;
+}
+
+/** Any common date spelling -> YYYY-MM-DD (for report/query filters), or null. */
+export function toIsoDate(value: string): string | null {
+  const p = dateParts(value, true);
+  return validParts(p) ? `${p[0]}-${pad(p[1])}-${pad(p[2])}` : null;
+}
+
+/**
+ * Rewrites every date-only string in a write body to MM/DD/YYYY, the only
+ * format every TenantCloud form accepts (leases reject YYYY-MM-DD, payments
+ * 422 on it). Times and free text are never touched.
+ */
+export function tcDatesInBody(body: unknown): unknown {
+  if (typeof body === "string") {
+    const p = dateParts(body, false);
+    return validParts(p) ? `${pad(p[1])}/${pad(p[2])}/${p[0]}` : body;
+  }
+  if (Array.isArray(body)) return body.map(tcDatesInBody);
+  if (body !== null && typeof body === "object") {
+    return Object.fromEntries(Object.entries(body).map(([k, v]) => [k, tcDatesInBody(v)]));
+  }
+  return body;
+}
 const ISO_DATE = /^\s*(\d{4})-(\d{2})-(\d{2})\s*$/;
 
 /**
