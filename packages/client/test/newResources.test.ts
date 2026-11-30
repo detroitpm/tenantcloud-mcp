@@ -415,7 +415,8 @@ describe("new write paths", () => {
     expect(url).toBe("https://api.tenantcloud.com/tasks");
     expect(init.method).toBe("POST");
     expect(JSON.parse(init.body as string)).toEqual({
-      data: { type: "task", attributes: { title: "T", remind_date: "2026-06-30" } },
+      // date-only values go out as MM/DD/YYYY
+      data: { type: "task", attributes: { title: "T", remind_date: "06/30/2026" } },
     });
   });
 

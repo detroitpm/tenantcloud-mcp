@@ -72,8 +72,8 @@ export function registerLeasingTools(server: McpServer, client: TcClient, cache:
         name: z.string().optional(),
         amount: z.number().optional().describe("Monthly rent amount"),
         deposit: z.number().optional().describe("Security deposit"),
-        rentFrom: z.string().optional().describe("Start date (YYYY-MM-DD)"),
-        rentTo: z.string().optional().describe("End date (YYYY-MM-DD)"),
+        rentFrom: z.string().optional().describe("Start date (MM/DD/YYYY)"),
+        rentTo: z.string().optional().describe("End date (MM/DD/YYYY)"),
       },
     },
     async ({ id, name, amount, deposit, rentFrom, rentTo }) => {

@@ -1,5 +1,12 @@
 export const GUIDE = `# TenantCloud Tool Usage Guide
 
+## Dates - CRITICAL
+
+Every date you send to TenantCloud is **MM/DD/YYYY** (e.g. \`11/05/2026\`), in tool
+arguments and in \`tc_request\` bodies alike. Never send YYYY-MM-DD: lease and payment
+forms reject it. The connector converts date-only values to MM/DD/YYYY on the way out,
+so if a date is still rejected, the problem is the value itself, not its format.
+
 ## Output Presentation - CRITICAL
 
 You MUST present **human-readable names** to the user, never raw numeric IDs.
