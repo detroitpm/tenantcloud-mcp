@@ -12,6 +12,9 @@
  *   PUT    /landlord/{tenants|owners|professionals}/{id}   update - the FULL record
  *          (plain body). This is what TenantCloud's own web app sends; a partial
  *          PATCH does not save phone numbers.
+ *   POST   /landlord/professionals  create a service pro - plain body; requires
+ *          firstName, lastName and category (a /workorders/categories id)
+ *   GET    /workorders/categories   flat category list (also used for pros)
  *   DELETE /contacts/{id}
  *   POST   /contacts/invite          invite to the tenant portal
  *   GET/POST /contacts/insurances (+ /{id})
@@ -28,6 +31,12 @@ import {
 } from "./jsonApi.js";
 
 const CONTACT_TYPE = "userClient";
+
+export interface TcCategory {
+  id: number;
+  name: string;
+  parentId: number | null;
+}
 
 /** Update endpoint per contact role (same routes TenantCloud's web app uses). */
 const UPDATE_PATHS: Record<string, string> = {
@@ -94,6 +103,42 @@ export class ContactsClient {
     });
     const saved = unwrapRecord(updated);
     return Object.keys(saved).length ? parseContact(saved) : null;
+  }
+
+  /**
+   * Create a service pro (vendor/contractor) the way TenantCloud's own form does.
+   * `attributes` needs firstName, lastName and a numeric `category`.
+   */
+  async createProfessional(
+    attributes: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<TcContact | null> {
+    const created = await this.http.request<unknown>("POST", "/landlord/professionals", {
+      body: attributes,
+      signal,
+    });
+    const record = unwrapRecord(created);
+    return Object.keys(record).length ? parseContact(record) : null;
+  }
+
+  /** Maintenance / service-pro categories as a flat list (id, name, parent_id). */
+  async listCategories(signal?: AbortSignal): Promise<TcCategory[]> {
+    const payload = await this.http.request<unknown>("GET", "/workorders/categories", { signal });
+    const rows = Array.isArray(payload)
+      ? payload
+      : Array.isArray((payload as { data?: unknown })?.data)
+        ? ((payload as { data: unknown[] }).data)
+        : [];
+    return rows.map((row) => {
+      const r = row as Record<string, unknown>;
+      const a = (r["attributes"] as Record<string, unknown> | undefined) ?? r;
+      const parent = a["parent_id"];
+      return {
+        id: Number(r["id"]),
+        name: String(a["name"] ?? ""),
+        parentId: parent === null || parent === undefined ? null : Number(parent),
+      };
+    });
   }
 
   async delete(id: number, signal?: AbortSignal): Promise<void> {

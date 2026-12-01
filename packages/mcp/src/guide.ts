@@ -315,6 +315,7 @@ future lease that still requires signatures is an unsigned renewal.
   numeric codes for entity_type/resource_type: lease=1, contact=2, application=3, user=4,
   maintenance=5, demo=6, ticket=7, lead=8, documents=9, disputes=10, inspection=11, listing=12.
 - \`list_files\`, \`get_file\` (returns a download URL)
+- \`create_service_pro\` (add a vendor/contractor; a trade like 'plumber' picks the category)
 - \`create_contact\` / \`update_contact\` / \`invite_contact\` (sends a portal invite - confirm first)
 - \`list_contact_insurances\`
 
