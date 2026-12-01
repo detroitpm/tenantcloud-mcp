@@ -8,8 +8,10 @@
  * Endpoints:
  *   POST   /contacts                 create
  *   GET    /contacts?filter[id]={id} read one (GET /contacts/{id} 404s)
- *   PATCH  /landlord/tenants/{id}    update a tenant      - plain body, not JSON:API
- *   PATCH  /professionals/{id}       update a professional - plain body, not JSON:API
+ *   GET    /landlord/{tenants|owners|professionals}/{id}   full edit record
+ *   PUT    /landlord/{tenants|owners|professionals}/{id}   update - the FULL record
+ *          (plain body). This is what TenantCloud's own web app sends; a partial
+ *          PATCH does not save phone numbers.
  *   DELETE /contacts/{id}
  *   POST   /contacts/invite          invite to the tenant portal
  *   GET/POST /contacts/insurances (+ /{id})
@@ -27,10 +29,11 @@ import {
 
 const CONTACT_TYPE = "userClient";
 
-/** Update endpoint per contact role. */
+/** Update endpoint per contact role (same routes TenantCloud's web app uses). */
 const UPDATE_PATHS: Record<string, string> = {
   tenant: "/landlord/tenants",
-  professional: "/professionals",
+  owner: "/landlord/owners",
+  professional: "/landlord/professionals",
 };
 
 export class ContactsClient {
@@ -63,9 +66,10 @@ export class ContactsClient {
   }
 
   /**
-   * Update a contact. TenantCloud has no generic contact PATCH route, so this
-   * looks up the contact's role and PATCHes the role-specific endpoint, which
-   * takes the attributes as a plain body and silently ignores a JSON:API envelope.
+   * Update a contact. TenantCloud has no generic contact update route, so this
+   * looks up the contact's role, loads the full record from the role endpoint,
+   * merges the changes in and PUTs the whole record back - exactly what
+   * TenantCloud's own edit form does. Fields not in `attributes` are kept as-is.
    */
   async update(
     id: number,
@@ -80,11 +84,16 @@ export class ContactsClient {
     if (!path) {
       throw new Error(`Updating contacts with role '${String(existing["role"])}' is not supported`);
     }
-    const updated = await this.http.request<Record<string, unknown> | null>("PATCH", `${path}/${id}`, {
-      body: attributes,
+    const current = await this.http.request<Record<string, unknown> | null>("GET", `${path}/${id}`, {
       signal,
     });
-    return updated ? parseContact(updated) : null;
+    const record = unwrapRecord(current);
+    const updated = await this.http.request<Record<string, unknown> | null>("PUT", `${path}/${id}`, {
+      body: { ...record, ...attributes },
+      signal,
+    });
+    const saved = unwrapRecord(updated);
+    return Object.keys(saved).length ? parseContact(saved) : null;
   }
 
   async delete(id: number, signal?: AbortSignal): Promise<void> {
@@ -120,4 +129,17 @@ export class ContactsClient {
       }),
     );
   }
+}
+
+/** The role endpoints answer with a flat object, sometimes wrapped in `data`. */
+function unwrapRecord(payload: unknown): Record<string, unknown> {
+  if (!payload || typeof payload !== "object") return {};
+  const obj = payload as Record<string, unknown>;
+  const data = obj["data"];
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const inner = data as Record<string, unknown>;
+    const attrs = inner["attributes"];
+    return attrs && typeof attrs === "object" ? { id: inner["id"], ...(attrs as Record<string, unknown>) } : inner;
+  }
+  return obj;
 }

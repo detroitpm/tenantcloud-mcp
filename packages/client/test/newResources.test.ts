@@ -442,9 +442,11 @@ describe("new write paths", () => {
   });
 
   it.each([
-    ["professional", "https://api.tenantcloud.com/professionals/56"],
+    ["professional", "https://api.tenantcloud.com/landlord/professionals/56"],
     ["tenant", "https://api.tenantcloud.com/landlord/tenants/56"],
-  ])("updates a %s contact via its role endpoint with a plain body", async (role, expectedUrl) => {
+    ["owner", "https://api.tenantcloud.com/landlord/owners/56"],
+  ])("updates a %s contact by PUTting the full record back", async (role, expectedUrl) => {
+    const full = { id: 56, role, firstName: "Jane", lastName: "Doe", email: "j@x.com", phone: "", pets: [] };
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(
@@ -453,7 +455,8 @@ describe("new write paths", () => {
           meta: { pagination: { total: 1, current_page: 1, per_page: 12, total_pages: 1 } },
         }),
       )
-      .mockResolvedValueOnce(jsonResponse({ id: 56, role, firstName: "Jane", phone: "15550001111" }));
+      .mockResolvedValueOnce(jsonResponse(full))
+      .mockResolvedValueOnce(jsonResponse({ ...full, phone: "15550001111" }));
     const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
 
     const contact = await client.crm.update(56, { phone: "15550001111" });
@@ -461,22 +464,25 @@ describe("new write paths", () => {
     expect(contact?.phone1).toBe("15550001111");
     const [lookupUrl] = fetchMock.mock.calls[0]!;
     expect(lookupUrl).toBe(`https://api.tenantcloud.com/contacts?${encodeURIComponent("filter[id]")}=56`);
-    const [url, init] = fetchMock.mock.calls[1]!;
+    const [getUrl, getInit] = fetchMock.mock.calls[1]!;
+    expect(getUrl).toBe(expectedUrl);
+    expect(getInit.method).toBe("GET");
+    const [url, init] = fetchMock.mock.calls[2]!;
     expect(url).toBe(expectedUrl);
-    expect(init.method).toBe("PATCH");
-    expect(JSON.parse(init.body as string)).toEqual({ phone: "15550001111" });
+    expect(init.method).toBe("PUT");
+    expect(JSON.parse(init.body as string)).toEqual({ ...full, phone: "15550001111" });
   });
 
   it("rejects updating a contact whose role has no known update endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({
-        data: [{ type: "userClient", id: "57", attributes: { role: "owner" } }],
+        data: [{ type: "userClient", id: "57", attributes: { role: "lead" } }],
         meta: { pagination: { total: 1, current_page: 1, per_page: 12, total_pages: 1 } },
       }),
     );
     const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
 
-    await expect(client.crm.update(57, { phone: "1" })).rejects.toThrow("role 'owner'");
+    await expect(client.crm.update(57, { phone: "1" })).rejects.toThrow("role 'lead'");
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
