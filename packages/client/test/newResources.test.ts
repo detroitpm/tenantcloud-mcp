@@ -473,6 +473,32 @@ describe("new write paths", () => {
     expect(JSON.parse(init.body as string)).toEqual({ ...full, phone: "15550001111" });
   });
 
+  it("creates a service pro with a plain body on the professionals endpoint", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ id: 77, role: "professional", firstName: "Joe", lastName: "Pipes", phone: "13135550123" }, 201));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+
+    const pro = await client.crm.createProfessional({ firstName: "Joe", lastName: "Pipes", category: 1, phone: "13135550123" });
+
+    expect(pro?.id).toBe(77);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("https://api.tenantcloud.com/landlord/professionals");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({ firstName: "Joe", lastName: "Pipes", category: 1, phone: "13135550123" });
+  });
+
+  it("lists categories from a flat array", async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      jsonResponse([{ id: 1, name: "Plumbing", parent_id: null }, { id: 8, name: "Toilet", parent_id: 1 }]),
+    );
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+    expect(await client.crm.listCategories()).toEqual([
+      { id: 1, name: "Plumbing", parentId: null },
+      { id: 8, name: "Toilet", parentId: 1 },
+    ]);
+  });
+
   it("rejects updating a contact whose role has no known update endpoint", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({

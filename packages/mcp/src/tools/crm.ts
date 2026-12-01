@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { TcClient } from "tenantcloud-client";
+import type { TcCategory, TcClient } from "tenantcloud-client";
 import { compact, pageParam, toolError, toolSuccess } from "./helpers.js";
 
 export function registerCrmTools(server: McpServer, client: TcClient): void {
@@ -8,7 +8,7 @@ export function registerCrmTools(server: McpServer, client: TcClient): void {
     "create_contact",
     {
       description:
-        "Create a contact (tenant, professional, owner, etc.). Use list_contacts to read existing contacts.",
+        "Create a contact (tenant, owner, etc.). For a service pro / vendor / contractor use create_service_pro instead. Use list_contacts to read existing contacts.",
       inputSchema: {
         firstName: z.string().describe("First name"),
         lastName: z.string().optional().describe("Last name"),
@@ -25,6 +25,57 @@ export function registerCrmTools(server: McpServer, client: TcClient): void {
           compact({ firstName, lastName, email, phone, company, isCompany, role }),
         );
         return toolSuccess({ created: true, contact });
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "create_service_pro",
+    {
+      description:
+        "Add a service pro (vendor / contractor: plumber, electrician, HVAC, roofer, handyman, cleaner, " +
+        "pest control, etc.) to TenantCloud. Check list_contacts first so you don't create a duplicate. " +
+        "`trade` is a plain word like 'plumber' or 'HVAC' and is matched to TenantCloud's category list; " +
+        "the result says which category was used.",
+      inputSchema: {
+        firstName: z.string().describe("First name (for a business with no person, use the business name)"),
+        lastName: z
+          .string()
+          .optional()
+          .describe("Last name. TenantCloud requires one; if unknown, the company name (or 'Vendor') is used"),
+        trade: z
+          .string()
+          .describe("What they do, e.g. plumber, electrician, HVAC, roofer, handyman, appliance repair, pest control, or a category id"),
+        company: z.string().optional().describe("Business name"),
+        phone: z.string().optional().describe("Primary phone, any format"),
+        phone_2: z.string().optional(),
+        email: z.string().optional(),
+        website: z.string().optional(),
+        address1: z.string().optional(),
+        city: z.string().optional(),
+        state: z.string().optional(),
+        zip: z.string().optional(),
+      },
+    },
+    async ({ firstName, lastName, trade, company, phone, phone_2, ...rest }) => {
+      try {
+        const categories = await client.crm.listCategories();
+        const category = matchCategory(trade, categories);
+        const body = compact({
+          firstName,
+          lastName: lastName?.trim() || company?.trim() || "Vendor",
+          company,
+          isCompany: Boolean(company),
+          category: category.id,
+          phone: phone ? normalizePhone(phone) : undefined,
+          phone_2: phone_2 ? normalizePhone(phone_2) : undefined,
+          country: "US",
+          ...rest,
+        });
+        const contact = await client.crm.createProfessional(body);
+        return toolSuccess({ created: true, category: category.label, contact });
       } catch (error) {
         return toolError(error);
       }
@@ -135,4 +186,57 @@ export function registerCrmTools(server: McpServer, client: TcClient): void {
 export function normalizePhone(value: string): string {
   const digits = value.replace(/\D/g, "");
   return digits.length === 10 ? `1${digits}` : digits;
+}
+
+/** Plain trade words → TenantCloud category name (checked before exact name matching). */
+const TRADE_SYNONYMS: Array<[RegExp, string]> = [
+  [/hvac|furnace|heat|a\/?c\b|air cond|cooling|boiler/i, "Heating & Cooling"],
+  [/water heater/i, "Water Heater"],
+  [/roof|gutter/i, "Roof & Gutters"],
+  [/pest|extermin|rodent|bug|roach/i, "Pest control"],
+  [/clean|maid|janitor|junk/i, "Cleaning"],
+  [/landscap|lawn|tree|snow|yard|mow/i, "Landscaping"],
+  [/fenc/i, "Fencing & Roof"],
+  [/concrete|mason|driveway|foundation/i, "Concrete"],
+  [/door|window|glass|lock/i, "Doors & Windows"],
+  [/floor|carpet|tile/i, "Flooring"],
+  [/paint|drywall|cabinet|wall/i, "Walls & Cabinets"],
+  [/siding/i, "Siding / Exterior"],
+  [/garbage|trash|rubbish|dumpster/i, "Garbage / Rubbish"],
+  [/applian|fridge|refrig|washer|dryer|stove|oven/i, "Appliances"],
+  [/plumb|drain|sewer|pipe/i, "Plumbing"],
+  [/electric/i, "Electrical"],
+  [/handy|general|contractor|maint/i, "Household"],
+];
+
+/** Pick a TenantCloud category for a free-text trade (or a numeric id). Falls back to Household. */
+export function matchCategory(
+  trade: string,
+  categories: TcCategory[],
+): { id: number; label: string } {
+  const byId = new Map(categories.map((c) => [c.id, c]));
+  const label = (c: TcCategory) => {
+    const parent = c.parentId != null ? byId.get(c.parentId) : undefined;
+    return parent ? `${parent.name} > ${c.name}` : c.name;
+  };
+  const text = trade.trim();
+  if (/^\d+$/.test(text) && byId.has(Number(text))) {
+    const c = byId.get(Number(text))!;
+    return { id: c.id, label: label(c) };
+  }
+  const named = (name: string) => {
+    const hits = categories.filter((c) => c.name.toLowerCase() === name.toLowerCase());
+    return hits.find((c) => c.parentId == null) ?? hits[0];
+  };
+  const direct = named(text);
+  if (direct) return { id: direct.id, label: label(direct) };
+  for (const [pattern, name] of TRADE_SYNONYMS) {
+    if (pattern.test(text)) {
+      const c = named(name);
+      if (c) return { id: c.id, label: label(c) };
+    }
+  }
+  const fallback = named("Household") ?? categories[0];
+  if (!fallback) throw new Error("TenantCloud returned no categories");
+  return { id: fallback.id, label: label(fallback) };
 }

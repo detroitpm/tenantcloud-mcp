@@ -114,7 +114,7 @@ export {
 } from "./resources/leasing.js";
 export { ProductivityClient, parseTask, type TcTask } from "./resources/productivity.js";
 export { FilesClient, parseFile, type TcFile } from "./resources/files.js";
-export { ContactsClient } from "./resources/contacts.js";
+export { ContactsClient, type TcCategory } from "./resources/contacts.js";
 export {
   PortfolioClient,
   PropertyEquipmentClient,
