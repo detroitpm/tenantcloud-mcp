@@ -35,22 +35,38 @@ export function registerCrmTools(server: McpServer, client: TcClient): void {
     "update_contact",
     {
       description:
-        "Update an existing contact's fields. Supports tenant and professional contacts (looked up by id to pick the endpoint).",
+        "Update an existing tenant, owner or professional contact (e.g. change a tenant's phone number or email). " +
+        "Find the contact id with list_contacts first. Only the fields you pass change; everything else on the " +
+        "contact is kept. Phone numbers in any format, e.g. (313) 555-0123; they are saved as 13135550123.",
       inputSchema: {
-        id: z.number().int().describe("Contact ID"),
+        id: z.number().int().describe("Contact ID (from list_contacts)"),
         firstName: z.string().optional(),
         lastName: z.string().optional(),
-        email: z.string().optional(),
-        phone: z.string().optional(),
+        middleName: z.string().optional(),
+        email: z.string().optional().describe("Primary email"),
+        email_2: z.string().optional().describe("Additional email"),
+        phone: z.string().optional().describe("Primary phone"),
+        phone_2: z.string().optional().describe("Second phone (pass \"\" to clear)"),
+        phone_3: z.string().optional().describe("Third phone (pass \"\" to clear)"),
         company: z.string().optional(),
+        address1: z.string().optional(),
+        address2: z.string().optional(),
+        city: z.string().optional(),
+        state: z.string().optional(),
+        zip: z.string().optional(),
       },
     },
-    async ({ id, firstName, lastName, email, phone, company }) => {
+    async ({ id, ...fields }) => {
       try {
-        const contact = await client.crm.update(
-          id,
-          compact({ firstName, lastName, email, phone, company }),
+        const changes = Object.fromEntries(
+          Object.entries(fields)
+            .filter(([, value]) => value !== undefined)
+            .map(([key, value]) => [key, /^phone/.test(key) ? normalizePhone(value as string) : value]),
         );
+        if (Object.keys(changes).length === 0) {
+          return toolError(new Error("Pass at least one field to change"));
+        }
+        const contact = await client.crm.update(id, changes);
         return toolSuccess({ updated: true, contact });
       } catch (error) {
         return toolError(error);
@@ -110,4 +126,13 @@ export function registerCrmTools(server: McpServer, client: TcClient): void {
       }
     },
   );
+}
+
+/**
+ * TenantCloud stores phones as digits with the country code (US: 1 + 10 digits,
+ * e.g. 13135550123) and rejects a bare 10-digit number as invalid.
+ */
+export function normalizePhone(value: string): string {
+  const digits = value.replace(/\D/g, "");
+  return digits.length === 10 ? `1${digits}` : digits;
 }
