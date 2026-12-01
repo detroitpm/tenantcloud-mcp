@@ -71,7 +71,8 @@ export function registerCrmTools(server: McpServer, client: TcClient): void {
           category: category.id,
           phone: phone ? normalizePhone(phone) : undefined,
           phone_2: phone_2 ? normalizePhone(phone_2) : undefined,
-          country: "US",
+          // TenantCloud demands a full address once country is set, so only send it with one.
+          country: rest.address1 ? "US" : undefined,
           ...rest,
         });
         const contact = await client.crm.createProfessional(body);
