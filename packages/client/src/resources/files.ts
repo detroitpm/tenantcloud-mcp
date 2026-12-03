@@ -102,6 +102,21 @@ export class FilesClient {
     return parseFile(payload);
   }
 
+  /** Upload and return TenantCloud's raw file record (needed when linking to a transaction). */
+  async uploadRaw(
+    data: Uint8Array,
+    fileName: string,
+    options: { mimeType?: string | undefined; type?: number | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<Record<string, unknown>> {
+    const form = new FormData();
+    form.append("file", new Blob([data], { type: options.mimeType ?? "application/octet-stream" }), fileName);
+    form.append("type", String(options.type ?? 8));
+    return (await this.http.request("POST", "/files", { body: form, signal: options.signal })) as Record<
+      string,
+      unknown
+    >;
+  }
+
   async delete(id: number, signal?: AbortSignal): Promise<void> {
     await this.http.request("DELETE", `/files/${id}`, { signal });
   }

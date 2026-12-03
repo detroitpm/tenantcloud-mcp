@@ -109,6 +109,42 @@ export class FinancialsClient {
     return match ? Number(match.id) : undefined;
   }
 
+  /**
+   * Attach uploaded files (raw records from files.uploadRaw, type 52) to a
+   * transaction. The web app's edit form does PUT /landlord/transactions/{id}
+   * with the line fields plus the FULL file records (existing + new); a bare
+   * {id} is rejected as "Must be a valid attached file". Leaving a file out
+   * does NOT detach it. Verified live 2026-12-02. Returns all file names.
+   */
+  async attachFiles(
+    id: number,
+    newFiles: Array<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<string[]> {
+    type Doc = {
+      data: { attributes: Record<string, unknown> };
+      included?: Array<{ type: string; id: string; attributes: Record<string, unknown> }>;
+    };
+    const load = () => this.http.request("GET", `/transactions/${id}?include=files`, { signal }) as Promise<Doc>;
+    const doc = await load();
+    const a = doc.data.attributes;
+    const existing = (doc.included ?? [])
+      .filter((i) => i.type === "file")
+      .map((i) => ({ ...i.attributes, id: Number(i.id) }));
+    const [y, m, d] = String(a["date"]).split("-");
+    const body = {
+      account_id: a["account_id"],
+      date: `${m}/${d}/${y}`,
+      amount: a["amount"],
+      details: a["details"],
+      is_public: a["is_public"],
+      files: [...existing, ...newFiles],
+    };
+    await this.http.request("PUT", `/landlord/transactions/${id}`, { body, signal });
+    const after = await load();
+    return (after.included ?? []).filter((i) => i.type === "file").map((i) => String(i.attributes["name"]));
+  }
+
   async updateTransaction(
     id: number,
     attributes: Record<string, unknown>,
