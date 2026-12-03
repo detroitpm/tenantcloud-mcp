@@ -29,6 +29,37 @@ function mimeFor(fileName: string, fallback?: string | null): string {
   return MIME_BY_EXT[ext] ?? fallback ?? "application/octet-stream";
 }
 
+/** Read an attachment from exactly one of filePath / url / base64Data. */
+async function loadFileSource(src: {
+  filePath?: string | undefined;
+  url?: string | undefined;
+  base64Data?: string | undefined;
+  fileName?: string | undefined;
+}): Promise<{ data: Uint8Array; fileName: string; mimeType: string | null } | { error: string }> {
+  const { filePath, url, base64Data } = src;
+  let fileName = src.fileName;
+  const sources = [filePath, url, base64Data].filter((v) => v !== undefined && v !== "");
+  if (sources.length !== 1) return { error: "Give exactly one of filePath, url or base64Data" };
+  let data: Uint8Array;
+  let mimeType: string | null = null;
+  if (filePath) {
+    data = await readFile(filePath);
+    fileName ??= basename(filePath);
+  } else if (url) {
+    if (!/^https?:\/\//i.test(url)) return { error: "url must start with http:// or https://" };
+    const response = await fetch(url);
+    if (!response.ok) return { error: `Download failed: HTTP ${response.status}` };
+    data = new Uint8Array(await response.arrayBuffer());
+    mimeType = response.headers.get("content-type")?.split(";")[0] ?? null;
+    fileName ??= basename(new URL(url).pathname) || "attachment";
+  } else {
+    if (!fileName) return { error: "fileName is required with base64Data" };
+    data = Buffer.from(base64Data!, "base64");
+  }
+  if (data.byteLength < 1024) return { error: "TenantCloud rejects files under 1 KB" };
+  return { data, fileName: fileName!, mimeType };
+}
+
 export function registerMaintenanceTools(
   server: McpServer,
   client: TcClient,
@@ -188,33 +219,11 @@ export function registerMaintenanceTools(
       const { id, url, base64Data } = args;
       const filePath = options.allowLocalFiles ? (args as { filePath?: string }).filePath : undefined;
       try {
-        const sources = [filePath, url, base64Data].filter((v) => v !== undefined && v !== "");
-        if (sources.length !== 1) {
-          return toolError("Give exactly one of filePath, url or base64Data");
-        }
+        const loaded = await loadFileSource({ filePath, url, base64Data, fileName: args.fileName });
+        if ("error" in loaded) return toolError(loaded.error);
+        const { data, fileName, mimeType } = loaded;
 
-        let data: Uint8Array;
-        let fileName = args.fileName;
-        let mimeType: string | null = null;
-        if (filePath) {
-          data = await readFile(filePath);
-          fileName ??= basename(filePath);
-        } else if (url) {
-          if (!/^https?:\/\//i.test(url)) return toolError("url must start with http:// or https://");
-          const response = await fetch(url);
-          if (!response.ok) return toolError(`Download failed: HTTP ${response.status}`);
-          data = new Uint8Array(await response.arrayBuffer());
-          mimeType = response.headers.get("content-type")?.split(";")[0] ?? null;
-          fileName ??= basename(new URL(url).pathname) || "attachment";
-        } else {
-          if (!fileName) return toolError("fileName is required with base64Data");
-          data = Buffer.from(base64Data!, "base64");
-        }
-        if (data.byteLength < 1024) {
-          return toolError("TenantCloud rejects files under 1 KB");
-        }
-
-        const file = await client.files.upload(data, fileName!, { mimeType: mimeFor(fileName!, mimeType) });
+        const file = await client.files.upload(data, fileName, { mimeType: mimeFor(fileName, mimeType) });
         const attached = await client.maintenance.attachFiles(id, [file.id]);
         if (!attached.includes(file.id)) {
           return toolError(`Uploaded file ${file.id} but it did not attach to request ${id}`);
@@ -224,6 +233,54 @@ export function registerMaintenanceTools(
           requestId: id,
           file: { id: file.id, name: file.name, size: file.size },
           totalFilesOnRequest: attached.length,
+        });
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "attach_transaction_file",
+    {
+      description:
+        "Upload a document or photo (e.g. a city violation notice, utility bill, receipt) and attach it to a " +
+        "transaction/invoice on a ledger. Existing attachments are kept. Give exactly one source: " +
+        (options.allowLocalFiles ? "filePath (a file on this computer), " : "") +
+        "url (a public http(s) link to download), or base64Data (the file's contents) with fileName. " +
+        "Files must be at least 1 KB.",
+      inputSchema: {
+        transactionId: z.number().int().describe("Transaction (invoice) ID"),
+        ...(options.allowLocalFiles
+          ? { filePath: z.string().optional().describe("Absolute path of a file on this computer") }
+          : {}),
+        url: z.string().optional().describe("Public http(s) link to the file"),
+        base64Data: z.string().optional().describe("The file's contents, base64-encoded"),
+        fileName: z
+          .string()
+          .optional()
+          .describe("Name to show in TenantCloud, with extension (e.g. violation.pdf). Required with base64Data."),
+      },
+    },
+    async (args) => {
+      const filePath = options.allowLocalFiles ? (args as { filePath?: string }).filePath : undefined;
+      try {
+        const loaded = await loadFileSource({
+          filePath,
+          url: args.url,
+          base64Data: args.base64Data,
+          fileName: args.fileName,
+        });
+        if ("error" in loaded) return toolError(loaded.error);
+        const raw = await client.files.uploadRaw(loaded.data, loaded.fileName, {
+          mimeType: mimeFor(loaded.fileName, loaded.mimeType),
+          type: 52,
+        });
+        const names = await client.financials.attachFiles(args.transactionId, [raw]);
+        return toolSuccess({
+          attached: names.includes(loaded.fileName),
+          transactionId: args.transactionId,
+          filesOnTransaction: names,
         });
       } catch (error) {
         return toolError(error);
