@@ -13,7 +13,7 @@ export function registerGenericTools(server: McpServer, client: TcClient): void 
     "tc_request",
     {
       description:
-        "Low-level authenticated request to any TenantCloud API endpoint (escape hatch for resources without a dedicated tool). " +
+        "Low-level authenticated request to any TenantCloud API endpoint (escape hatch for resources without a dedicated tool). For reads use tc_get instead (no approval needed). " +
         "Paths are relative to https://api.tenantcloud.com/ (e.g. '/tasks', '/documents', '/property/123/financials'). " +
         "Most resources are JSON:API: to create, POST with body {\"data\":{\"type\":\"<type>\",\"attributes\":{...}}}; " +
         "to update, PATCH '/<endpoint>/<id>' with the same body including \"id\". Dates in TenantCloud are MM/DD/YYYY (date-only values in a body are converted to that automatically). See the tc://guide and tc://catalog resources for the endpoint/type list.",
@@ -37,6 +37,32 @@ export function registerGenericTools(server: McpServer, client: TcClient): void 
         const result = await client.request(method as HttpMethod, path, {
           query: query as Record<string, string | number | boolean> | undefined,
           body,
+        });
+        return toolSuccess(result ?? { ok: true });
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "tc_get",
+    {
+      description:
+        "Read-only version of tc_request: a GET to any TenantCloud API endpoint, for looking things up that have no dedicated list_/get_ tool. " +
+        "Prefer this over tc_request whenever you only need to read. Paths are relative to https://api.tenantcloud.com/.",
+      inputSchema: {
+        path: z.string().describe("Endpoint path, e.g. '/workorders/categories' or '/landlord/tenants/123'"),
+        query: z
+          .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+          .optional()
+          .describe("Optional query parameters, e.g. { \"filter[property_id]\": 123, \"page\": 1 }"),
+      },
+    },
+    async ({ path, query }) => {
+      try {
+        const result = await client.request("GET", path, {
+          query: query as Record<string, string | number | boolean> | undefined,
         });
         return toolSuccess(result ?? { ok: true });
       } catch (error) {

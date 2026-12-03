@@ -18,6 +18,7 @@ import { registerCrmTools } from "./tools/crm.js";
 import { registerExtraWriteTools } from "./tools/extraWrites.js";
 import { registerPortfolioTools } from "./tools/portfolio.js";
 import { registerGenericTools } from "./tools/generic.js";
+import { labelToolsByRisk } from "./tools/annotations.js";
 
 export interface ServerOptions {
   /**
@@ -43,6 +44,8 @@ export function createServer(client: TcClient, options: ServerOptions = {}): Mcp
         "Never use YYYY-MM-DD. If TenantCloud rejects a date, re-send it as MM/DD/YYYY rather than trying other formats.",
     },
   );
+  // Label every tool read / write / risky so Claude only asks before risky ones.
+  labelToolsByRisk(server);
 
   if (options.interactiveLogin) {
     const interactiveLogin = options.interactiveLogin;
