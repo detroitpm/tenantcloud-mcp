@@ -15,6 +15,21 @@ function filterRecord(
   return out;
 }
 
+/** TenantCloud income account IDs (system accounts, verified 2026-12-02). */
+const CHARGE_ACCOUNTS: Record<string, number> = {
+  tenant_charges_fees: 98,
+  violation: 3260,
+  water: 3686,
+  trash: 3687,
+  damage: 3242,
+  late_fee: 8,
+  late_rent: 3244,
+  administrative_fee: 3671,
+  pet_charge: 3255,
+  rent: 11,
+  prorated_rent: 47,
+};
+
 export function registerFinancialsTools(server: McpServer, client: TcClient, cache: EntityCache): void {
   server.registerTool(
     "get_transaction_statistics",
@@ -51,32 +66,44 @@ export function registerFinancialsTools(server: McpServer, client: TcClient, cac
     "create_transaction",
     {
       description:
-        "Create a financial transaction (a charge/invoice or expense). Amount is in dollars. category is income or expense.",
+        "Add a charge (invoice) to a tenant's ledger, or record an expense. For a tenant charge " +
+        "(utility bill, city violation/fine, damage, trash, water, late fee...): category 'income', " +
+        "propertyId, unitId, clientId (the tenant contact ID from list_leases tenantId) and a " +
+        "chargeType or accountId. The charge is attached to the tenant's active lease automatically " +
+        "(or pass leaseId). Amount in dollars; date is the due date, MM/DD/YYYY.",
       inputSchema: {
         amount: z.number().describe("Amount (dollars)"),
-        category: z.string().describe("income, expense, refund, credits, or liability"),
-        date: z.string().describe("Transaction date (MM/DD/YYYY)"),
-        name: z.string().optional().describe("Line-item name / detail"),
-        details: z.string().optional().describe("Description"),
+        category: z.string().describe("income (tenant charge/invoice) or expense"),
+        date: z.string().describe("Due date (MM/DD/YYYY)"),
+        chargeType: z
+          .enum(Object.keys(CHARGE_ACCOUNTS) as [string, ...string[]])
+          .optional()
+          .describe("Category of the charge; sets accountId. Default for income: tenant_charges_fees"),
+        details: z.string().optional().describe("Description the tenant sees (max 200 chars)"),
+        name: z.string().optional().describe("Alias for details"),
         propertyId: z.number().int().optional(),
         unitId: z.number().int().optional(),
         clientId: z.number().int().optional().describe("Tenant/contact ID (the payer)"),
-        accountId: z.number().int().optional().describe("Account ID to post against"),
+        leaseId: z.number().int().optional().describe("Lease to attach the charge to (auto-found from unitId if omitted)"),
+        accountId: z.number().int().optional().describe("TenantCloud account (category) ID; overrides chargeType"),
       },
     },
-    async ({ amount, category, date, name, details, propertyId, unitId, clientId, accountId }) => {
+    async ({ amount, category, date, chargeType, details, name, propertyId, unitId, clientId, leaseId, accountId }) => {
       try {
+        const account =
+          accountId ??
+          (chargeType ? CHARGE_ACCOUNTS[chargeType] : category === "income" ? CHARGE_ACCOUNTS["tenant_charges_fees"] : undefined);
         const created = await client.financials.createTransaction(
           compact({
             amount,
             category,
             date,
-            name,
-            details,
+            details: details ?? name,
             property_id: propertyId,
             unit_id: unitId,
             client_id: clientId,
-            account_id: accountId,
+            lease_id: leaseId,
+            account_id: account,
           }),
         );
         return toolSuccess({ created: true, transaction: created });
