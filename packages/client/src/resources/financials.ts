@@ -46,6 +46,15 @@ export class FinancialsClient {
    * `transactions` array, MM/dd/yyyy dates and the payee/payer as `client.id`.
    * (POST /transactions is read-only and returns 405.)
    */
+  /**
+   * Create an invoice/charge (income) or expense, the way the web app's
+   * "Record income" form does: POST /landlord/transactions with a plain body.
+   * A tenant charge must be tied to the lease (item_category
+   * "PropertyUnitLease" + item_id) or it won't show on the tenant's ledger;
+   * when lease_id is missing but unit_id is given, the unit's active lease is
+   * looked up (matching client_id when there are several).
+   * Verified live 2026-12-02 (6202 Farmbrook violation, transaction 67569506).
+   */
   async createTransaction(
     attributes: Record<string, unknown>,
     signal?: AbortSignal,
@@ -55,13 +64,17 @@ export class FinancialsClient {
     const iso = typeof date === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
     if (iso) date = `${iso[2]}/${iso[3]}/${iso[1]}`;
     const isExpense = a["category"] === "expense";
+    let leaseId = a["lease_id"] as number | undefined;
+    if (!isExpense && leaseId === undefined && a["unit_id"] !== undefined) {
+      leaseId = await this.findActiveLease(Number(a["unit_id"]), a["client_id"] as number | undefined, signal);
+    }
     const line: Record<string, unknown> = {
       account_id: a["account_id"],
       date,
       amount: a["amount"],
       details: a["details"] ?? a["name"] ?? null,
       files: [],
-      is_public: true,
+      is_public: a["is_public"] ?? true,
     };
     const body: Record<string, unknown> = {
       category: a["category"],
@@ -69,12 +82,31 @@ export class FinancialsClient {
       currency: a["currency"] ?? "USD",
       property_id: a["property_id"] ?? null,
       unit_id: a["unit_id"] ?? null,
-      item_category: null,
+      item_category: leaseId !== undefined ? "PropertyUnitLease" : null,
       transactions: [line],
     };
+    if (leaseId !== undefined) body["item_id"] = leaseId;
     if (a["client_id"] !== undefined) body["client"] = { id: a["client_id"] };
     const payload = await this.http.request("POST", "/landlord/transactions", { body, signal });
     return Array.isArray(payload) ? payload[0] ?? null : payload;
+  }
+
+  /** Active lease on a unit, preferring the one whose primary tenant is clientId. */
+  private async findActiveLease(
+    unitId: number,
+    clientId: number | undefined,
+    signal?: AbortSignal,
+  ): Promise<number | undefined> {
+    const payload = (await this.http.request(
+      "GET",
+      `/leases?filter[unit_id]=${unitId}&filter[lease_status][]=active`,
+      { signal },
+    )) as { data?: Array<{ id: string; attributes?: Record<string, unknown> }> };
+    const leases = payload.data ?? [];
+    const match =
+      leases.find((l) => clientId !== undefined && l.attributes?.["user_client_id"] === clientId) ??
+      (leases.length === 1 ? leases[0] : undefined);
+    return match ? Number(match.id) : undefined;
   }
 
   async updateTransaction(
