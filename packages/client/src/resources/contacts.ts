@@ -146,9 +146,28 @@ export class ContactsClient {
   }
 
   /** Invite a contact to the tenant portal. */
-  invite(attributes: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
-    return this.http.request("POST", "/contacts/invite", {
-      body: jsonApiBody(CONTACT_TYPE, attributes),
+  /**
+   * Add a tenant the way the web app's "Add tenant" form does:
+   * POST /landlord/tenants with a plain body (firstName, lastName, email,
+   * phone as 11 digits with the leading 1). Returns the flat record (has id).
+   * Verified live 2026-12-04 (Kieana Spearman, contact 3470272).
+   */
+  async createTenant(attributes: Record<string, unknown>, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    return (await this.http.request("POST", "/landlord/tenants", {
+      body: { isCompany: false, ...attributes },
+      signal,
+    })) as Record<string, unknown>;
+  }
+
+  /**
+   * Send a contact the "Send connection" email that invites them to the
+   * tenant portal (where they can see invoices and pay online).
+   * POST /landlord/connections/request {id, email} -> 201. Verified 2026-12-04.
+   * (The old POST /contacts/invite is the tenant-invites-landlord onboarding route.)
+   */
+  invite(contactId: number, email: string, signal?: AbortSignal): Promise<unknown> {
+    return this.http.request("POST", "/landlord/connections/request", {
+      body: { id: String(contactId), email },
       signal,
     });
   }

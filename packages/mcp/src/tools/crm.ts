@@ -127,20 +127,45 @@ export function registerCrmTools(server: McpServer, client: TcClient): void {
   );
 
   server.registerTool(
+    "create_tenant",
+    {
+      description:
+        "Add a tenant or prospect to TenantCloud (Renters). Check list_contacts first to avoid a duplicate. " +
+        "Then use invite_contact to email them the tenant-portal invite so they can pay online.",
+      inputSchema: {
+        firstName: z.string(),
+        lastName: z.string(),
+        email: z.string().optional(),
+        phone: z.string().optional().describe("Phone, any format"),
+      },
+    },
+    async ({ firstName, lastName, email, phone }) => {
+      try {
+        const tenant = await client.crm.createTenant(
+          compact({ firstName, lastName, email, phone: phone ? normalizePhone(phone) : undefined }),
+        );
+        return toolSuccess({ created: true, contactId: tenant["id"], tenant });
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
     "invite_contact",
     {
       description:
-        "Invite a contact to the tenant portal (sends them an email invitation). Confirm intent before sending.",
+        "Email a tenant the TenantCloud portal invite (\"Send connection\") so they can create an account, " +
+        "see invoices and pay online. Sends an email - confirm intent first.",
       inputSchema: {
-        email: z.string().describe("Email address to invite"),
-        firstName: z.string().optional(),
-        lastName: z.string().optional(),
+        contactId: z.number().int().describe("Tenant contact ID (from create_tenant or list_contacts)"),
+        email: z.string().describe("Email address to send the invite to"),
       },
     },
-    async ({ email, firstName, lastName }) => {
+    async ({ contactId, email }) => {
       try {
-        const result = await client.crm.invite(compact({ email, firstName, lastName }));
-        return toolSuccess({ invited: true, result });
+        await client.crm.invite(contactId, email);
+        return toolSuccess({ invited: true, contactId, email });
       } catch (error) {
         return toolError(error);
       }
