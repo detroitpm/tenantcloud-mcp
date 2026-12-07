@@ -289,6 +289,56 @@ export function registerMaintenanceTools(
   );
 
   server.registerTool(
+    "attach_profile_document",
+    {
+      description:
+        "Upload a document (e.g. a recorded deed, management contract, ID, lease addendum) and add it to the " +
+        "Attachments on an owner profile, a property profile, or a tenant profile. Existing attachments are kept. " +
+        "Use profile='owner' with the owner's contact ID, 'property' with the property ID, or 'tenant' with the " +
+        "tenant's contact ID. To put the same file on several profiles, call once per profile. Give exactly one source: " +
+        (options.allowLocalFiles ? "filePath (a file on this computer), " : "") +
+        "url (a public http(s) link to download), or base64Data (the file's contents) with fileName. " +
+        "Files must be at least 1 KB.",
+      inputSchema: {
+        profile: z.enum(["owner", "property", "tenant"]).describe("Which kind of profile to attach to"),
+        id: z.number().int().describe("Owner contact ID, property ID, or tenant contact ID"),
+        ...(options.allowLocalFiles
+          ? { filePath: z.string().optional().describe("Absolute path of a file on this computer") }
+          : {}),
+        url: z.string().optional().describe("Public http(s) link to the file"),
+        base64Data: z.string().optional().describe("The file's contents, base64-encoded"),
+        fileName: z
+          .string()
+          .optional()
+          .describe("Name to show in TenantCloud, with extension (e.g. Recorded Deed.pdf). Required with base64Data."),
+      },
+    },
+    async (args) => {
+      const filePath = options.allowLocalFiles ? (args as { filePath?: string }).filePath : undefined;
+      try {
+        const loaded = await loadFileSource({
+          filePath,
+          url: args.url,
+          base64Data: args.base64Data,
+          fileName: args.fileName,
+        });
+        if ("error" in loaded) return toolError(loaded.error);
+        const names = await client.files.attachToProfile(args.profile, args.id, loaded.data, loaded.fileName, {
+          mimeType: mimeFor(loaded.fileName, loaded.mimeType),
+        });
+        return toolSuccess({
+          attached: names.includes(loaded.fileName),
+          profile: args.profile,
+          id: args.id,
+          filesOnProfile: names,
+        });
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
     "resolve_maintenance_request",
     {
       description: "Mark a maintenance request as resolved.",

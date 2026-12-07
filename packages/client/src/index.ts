@@ -113,7 +113,13 @@ export {
   type TcLeaseSigning,
 } from "./resources/leasing.js";
 export { ProductivityClient, parseTask, type TcTask } from "./resources/productivity.js";
-export { FilesClient, parseFile, type TcFile } from "./resources/files.js";
+export {
+  FilesClient,
+  parseFile,
+  PROFILE_FILE_TYPES,
+  type ProfileKind,
+  type TcFile,
+} from "./resources/files.js";
 export { ContactsClient, type TcCategory } from "./resources/contacts.js";
 export {
   PortfolioClient,
