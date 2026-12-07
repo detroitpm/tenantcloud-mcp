@@ -275,6 +275,15 @@ function summarizeSigning(
   return { leaseId, leaseStatus, signatureRequired, allSigned, pendingSigners, roommates, summary };
 }
 
+function findId(raw: unknown): number | null {
+  const o = raw as Record<string, unknown> | null;
+  if (!o || typeof o !== "object") return null;
+  for (const c of [o, o["data"], o["lease"]] as Array<Record<string, unknown> | undefined>) {
+    if (c && typeof c === "object" && c["id"] !== undefined && Number(c["id"]) > 0) return Number(c["id"]);
+  }
+  return null;
+}
+
 export class LeasingClient {
   constructor(private readonly http: TcHttp) {}
 
@@ -432,16 +441,82 @@ export class LeasingClient {
     };
   }
 
+  /**
+   * Create a lease the way the web app's Move-in wizard does (verified live
+   * 2026-12-04, lease 1683565 on 19153 Coyle):
+   *  1. POST /landlord/leases (plain body) -> the lease is saved as a draft
+   *     (lease_status 10) with its residents.
+   *  2. PUT /landlord/leases/{id}/transactions with the recurring rent line.
+   * The old JSON:API POST /leases now returns 405.
+   * Dates are MM/DD/YYYY. lease_type 1 = fixed term, 2 = month-to-month.
+   */
   async createLease(
-    attributes: Record<string, unknown>,
+    input: {
+      propertyId: number;
+      unitId: number;
+      name: string;
+      rentFrom: string;
+      rentTo?: string | undefined;
+      residents: Array<{ id: number; name: string; email: string | null }>;
+      rent?: number | undefined;
+      rentDay?: number | undefined;
+    },
     signal?: AbortSignal,
-  ): Promise<TcLease | null> {
-    const payload = await this.http.request("POST", "/leases", {
-      body: jsonApiBody("leases", attributes),
-      signal,
-    });
-    const one = parseJsonApiOne(payload);
-    return one ? parseLease(one) : null;
+  ): Promise<{ leaseId: number; raw: unknown }> {
+    const body = {
+      property_id: input.propertyId,
+      unit_id: input.unitId,
+      name: input.name,
+      lease_type: input.rentTo ? 1 : 2,
+      rent_from: input.rentFrom,
+      rent_to: input.rentTo ?? null,
+      convert_type_after_end: 0,
+      additional_occupants: [],
+      is_need_proof_insurance: false,
+      is_insurance_required: false,
+      residents: input.residents.map((r) => ({
+        user_client_id: r.id,
+        is_shared: true,
+        name: r.name,
+        is_insurance_required: false,
+        is_rent_reporting_required: false,
+        email: r.email,
+      })),
+      flow: "advance",
+    };
+    const raw = await this.http.request<unknown>("POST", "/landlord/leases", { body, signal });
+    const leaseId = findId(raw);
+    if (!leaseId) throw new Error("TenantCloud created the lease but returned no id: " + JSON.stringify(raw).slice(0, 300));
+    if (input.rent !== undefined && input.rent > 0) {
+      await this.http.request("PUT", `/landlord/leases/${leaseId}/transactions`, {
+        body: {
+          lease_transactions: {
+            rent: {
+              is_recurring: true,
+              account_id: 11,
+              is_system: true,
+              can_remove: false,
+              disable_recurring: false,
+              currency: "USD",
+              id: null,
+              is_zero: false,
+              amount: input.rent,
+              day: input.rentDay ?? 1,
+              period: 5,
+              invoice_date: input.rentFrom,
+              split: [],
+              property_id: input.propertyId,
+            },
+            deposits: [],
+            additional: [],
+          },
+          step_info: { residents: true, transactions: true },
+          mark_as_paid: 0,
+        },
+        signal,
+      });
+    }
+    return { leaseId, raw };
   }
 
   async updateLease(
@@ -458,7 +533,7 @@ export class LeasingClient {
   }
 
   async deleteLease(id: number, signal?: AbortSignal): Promise<void> {
-    await this.http.request("DELETE", `/leases/${id}`, { signal });
+    await this.http.request("DELETE", `/landlord/leases/${id}`, { signal });
   }
 
   listRoommates(

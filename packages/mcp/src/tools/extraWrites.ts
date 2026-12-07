@@ -13,33 +13,35 @@ export function registerExtraWriteTools(server: McpServer, client: TcClient): vo
   server.registerTool(
     "create_lease",
     {
-      description: "Create a lease for a unit and tenant.",
+      description:
+        "Create a lease (saved as a draft, like the website's Move-in wizard) for a tenant on a unit, with " +
+        "optional monthly rent. A prospect needs a lease before property charges (holding fee, deposit) can " +
+        "be added with create_transaction. Omit rentTo for month-to-month.",
       inputSchema: {
         unitId: z.number().int().describe("Unit ID"),
-        tenantId: z.number().int().optional().describe("Tenant/contact ID (user_client_id)"),
-        propertyId: z.number().int().optional().describe("Property ID"),
-        rentFrom: z.string().optional().describe("Start date (MM/DD/YYYY)"),
+        propertyId: z.number().int().describe("Property ID"),
+        tenantId: z.number().int().describe("Tenant contact ID"),
+        rentFrom: z.string().describe("Start date (MM/DD/YYYY)"),
         rentTo: z.string().optional().describe("End date (MM/DD/YYYY); omit for month-to-month"),
-        amount: z.number().optional().describe("Monthly rent amount"),
-        deposit: z.number().optional().describe("Security deposit"),
-        name: z.string().optional().describe("Lease name"),
+        amount: z.number().optional().describe("Monthly rent (recurring invoice on the start day)"),
+        name: z.string().optional().describe("Lease name/number; defaults to the tenant's last name"),
       },
     },
-    async ({ unitId, tenantId, propertyId, rentFrom, rentTo, amount, deposit, name }) => {
+    async ({ unitId, propertyId, tenantId, rentFrom, rentTo, amount, name }) => {
       try {
-        const lease = await client.leasing.createLease(
-          compact({
-            unit_id: unitId,
-            user_client_id: tenantId,
-            property_id: propertyId,
-            rent_from: rentFrom,
-            rent_to: rentTo,
-            amount,
-            deposit,
-            name,
-          }),
-        );
-        return toolSuccess({ created: true, lease });
+        const t = (await client.request("GET", `/landlord/tenants/${tenantId}`)) as Record<string, unknown>;
+        const day = Number(rentFrom.split("/")[1]) || 1;
+        const { leaseId } = await client.leasing.createLease({
+          propertyId,
+          unitId,
+          name: name ?? String(t["lastName"] ?? tenantId),
+          rentFrom,
+          rentTo,
+          rent: amount,
+          rentDay: day,
+          residents: [{ id: tenantId, name: String(t["name"] ?? ""), email: (t["email"] as string) ?? null }],
+        });
+        return toolSuccess({ created: true, leaseId, status: "draft" });
       } catch (error) {
         return toolError(error);
       }
