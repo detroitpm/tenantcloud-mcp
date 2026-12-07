@@ -53,6 +53,16 @@ export function parseFile(raw: Record<string, unknown>): TcFile {
   };
 }
 
+export type ProfileKind = "owner" | "property" | "tenant";
+
+/** Upload `type` codes TenantCloud uses for each profile's attachments. */
+export const PROFILE_FILE_TYPES: Record<ProfileKind, number> = { property: 28, owner: 47, tenant: 46 };
+
+function flattenRecord(raw: Record<string, unknown>): Record<string, unknown> {
+  const data = raw["data"] as { id?: unknown; attributes?: Record<string, unknown> } | undefined;
+  return data?.attributes ? { ...data.attributes, id: Number(data.id) } : raw;
+}
+
 export class FilesClient {
   constructor(private readonly http: TcHttp) {}
 
@@ -115,6 +125,58 @@ export class FilesClient {
       string,
       unknown
     >;
+  }
+
+  /**
+   * Attach an uploaded file to a profile's "Attachments" list, keeping what is
+   * already there. Each profile type needs its own upload `type` (see
+   * PROFILE_FILE_TYPES) and its own save route:
+   *   property: PUT /property/{id}/files  { files: [full records] }
+   *   owner:    PUT /landlord/owners/{id}  (whole profile, files included)
+   *   tenant:   PUT /landlord/tenants/{id} (whole profile, files included)
+   * Returns the file names on the profile afterwards.
+   */
+  async attachToProfile(
+    profile: ProfileKind,
+    id: number,
+    data: Uint8Array,
+    fileName: string,
+    options: { mimeType?: string | undefined; signal?: AbortSignal | undefined } = {},
+  ): Promise<string[]> {
+    const signal = options.signal;
+    const raw = await this.uploadRaw(data, fileName, {
+      mimeType: options.mimeType,
+      type: PROFILE_FILE_TYPES[profile],
+      signal,
+    });
+    const rec = flattenRecord(raw);
+    if (profile === "property") {
+      const existing = await this.propertyFiles(id, signal);
+      await this.http.request("PUT", `/property/${id}/files`, {
+        body: { files: [...existing, rec] },
+        signal,
+      });
+      return (await this.propertyFiles(id, signal)).map((f) => String(f["name"]));
+    }
+    const path = profile === "owner" ? `/landlord/owners/${id}` : `/landlord/tenants/${id}`;
+    const load = () =>
+      this.http.request("GET", `${path}?include=files`, { signal }) as Promise<Record<string, unknown>>;
+    const current = await load();
+    const files = Array.isArray(current["files"]) ? (current["files"] as unknown[]) : [];
+    await this.http.request("PUT", path, { body: { ...current, files: [...files, rec] }, signal });
+    const after = await load();
+    return (Array.isArray(after["files"]) ? (after["files"] as Array<Record<string, unknown>>) : []).map((f) =>
+      String(f["name"]),
+    );
+  }
+
+  private async propertyFiles(id: number, signal?: AbortSignal): Promise<Array<Record<string, unknown>>> {
+    const doc = (await this.http.request("GET", `/properties/${id}?include=files`, { signal })) as {
+      included?: Array<{ type: string; id: string; attributes: Record<string, unknown>; meta?: unknown }>;
+    };
+    return (doc.included ?? [])
+      .filter((i) => i.type === "file")
+      .map((i) => ({ ...i.attributes, meta: i.meta, id: Number(i.id) }));
   }
 
   async delete(id: number, signal?: AbortSignal): Promise<void> {
