@@ -99,7 +99,14 @@ export {
   type MaintenanceListOptions,
   type TcMaintenanceRequest,
 } from "./resources/maintenance.js";
-export { FinancialsClient } from "./resources/financials.js";
+export {
+  FinancialsClient,
+  PAYMENT_METHODS,
+  paymentMethodCode,
+  type MarkPaidOptions,
+  type MarkPaidResult,
+  type PaymentMethodName,
+} from "./resources/financials.js";
 export {
   LeasingClient,
   parseLead,

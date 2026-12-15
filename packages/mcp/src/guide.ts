@@ -285,6 +285,7 @@ under ~1000 characters, and a single thread caps at ~15 outbound messages.
 ### Financials
 - \`get_transaction_statistics\` (filters) - income/expense/balance aggregates
 - \`create_transaction\` / \`update_transaction\` / \`delete_transaction\` - charges and expenses
+- \`mark_transaction_paid\` (\`transactionId\`) - "Mark as paid": pays the invoice's open balance (or \`amount\`) from its own tenant, dated today unless \`date\` is given; optional \`method\` (cash, check, money_order, ach...) and \`methodDetails\`
 - \`record_payment\` (\`amount\`, \`clientId\`, \`transactionId\`) - record a payment received
 - \`create_recurring_transaction\` - schedule a recurring rent charge or expense
 - \`list_recurring_transactions\`, \`list_payments\` (filter by \`clientId\`/\`propertyId\`)

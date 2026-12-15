@@ -10,6 +10,7 @@ describe("toolRisk", () => {
     ["company_pnl", "read"],
     ["tc_get", "read"],
     ["record_payment", "write"],
+    ["mark_transaction_paid", "write"],
     ["create_maintenance_request", "write"],
     ["update_contact", "write"],
     ["create_service_pro", "write"],

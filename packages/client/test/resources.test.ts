@@ -645,3 +645,77 @@ describe("lease renewal", () => {
     expect(await client.leasing.getLeaseRenewal(999)).toBeNull();
   });
 });
+
+describe("mark transaction paid", () => {
+  const txn = (balance: number, paid: number, status: number) =>
+    jsonResponse({
+      data: {
+        type: "transaction",
+        id: "900",
+        attributes: { client_id: 77, amount: 1000, paid, balance, status, void_at: null, category: "income" },
+      },
+    });
+
+  it("posts the open balance like the web app's Mark as paid modal and reads the result back", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(txn(360, 640, 2))
+      .mockResolvedValueOnce(jsonResponse({ data: [{ id: 1 }] }))
+      .mockResolvedValueOnce(txn(0, 1000, 1));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+
+    const result = await client.financials.markTransactionPaid(900, {
+      date: "2026-12-15",
+      method: "money order",
+      methodDetails: "MO-1",
+    });
+
+    const [url, init] = fetchMock.mock.calls[1]!;
+    expect(url).toBe("https://api.tenantcloud.com/landlord/transactions/payments");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(init.body as string)).toEqual({
+      payments: [
+        {
+          amount: 360,
+          client_id: 77,
+          transaction_id: 900,
+          date: "12/15/2026",
+          details: null,
+          files: [],
+          bank_account_id: null,
+          method: 8,
+          method_details: "MO-1",
+        },
+      ],
+    });
+    expect(result).toMatchObject({ amountApplied: 360, balanceBefore: 360, balanceAfter: 0, paidAfter: 1000 });
+  });
+
+  it("defaults the date to today as MM/DD/YYYY and allows no method", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(txn(50, 950, 2))
+      .mockResolvedValueOnce(jsonResponse({}))
+      .mockResolvedValueOnce(txn(0, 1000, 1));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+
+    await client.financials.markTransactionPaid(900, { amount: 20 });
+    const body = JSON.parse(fetchMock.mock.calls[1]![1].body as string);
+    expect(body.payments[0]).toMatchObject({ amount: 20, method: null, method_details: null });
+    expect(body.payments[0].date).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+  });
+
+  it("refuses overpayment, paid invoices and checks without a number, without posting", async () => {
+    const fetchMock = vi.fn().mockImplementation(async () => txn(100, 900, 2));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+    await expect(client.financials.markTransactionPaid(900, { amount: 101 })).rejects.toThrow(/open balance/);
+    await expect(client.financials.markTransactionPaid(900, { method: "check" })).rejects.toThrow(/methodDetails/);
+    await expect(client.financials.markTransactionPaid(900, { method: "bitcoin" })).rejects.toThrow(/Unknown payment method/);
+
+    const paid = vi.fn().mockImplementation(async () => txn(0, 1000, 1));
+    const client2 = new TcClient(new StaticTokenProvider("tok"), { fetch: paid });
+    await expect(client2.financials.markTransactionPaid(900)).rejects.toThrow(/already paid/);
+
+    for (const c of [...fetchMock.mock.calls, ...paid.mock.calls]) expect(c[1].method).toBe("GET");
+  });
+});

@@ -1,6 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
-import type { TcClient } from "tenantcloud-client";
+import { PAYMENT_METHODS, type TcClient } from "tenantcloud-client";
 import { compact, toolError, toolSuccess } from "./helpers.js";
 
 /**
@@ -171,6 +171,48 @@ export function registerExtraWriteTools(server: McpServer, client: TcClient): vo
   // --- Financials writes ---
 
   server.registerTool(
+    "mark_transaction_paid",
+    {
+      description:
+        "Mark a TenantCloud invoice/charge (or expense) as paid, like the website's 'Mark as paid': records a " +
+        "manual payment for the transaction's open balance from its own tenant/payee, then returns the new " +
+        "balance. Pass amount for a partial payment. Date defaults to today (MM/DD/YYYY). For check, " +
+        "cashiers_check or money_order give methodDetails (the check/money order number).",
+      inputSchema: {
+        transactionId: z.number().int().describe("Transaction (invoice) ID to mark paid"),
+        amount: z
+          .number()
+          .positive()
+          .optional()
+          .describe("Amount to apply (dollars); defaults to the full open balance"),
+        date: z.string().optional().describe("Payment date (MM/DD/YYYY); defaults to today"),
+        method: z
+          .enum(Object.keys(PAYMENT_METHODS) as [string, ...string[]])
+          .optional()
+          .describe("How it was paid"),
+        methodDetails: z.string().optional().describe("Check / money order number or other reference"),
+        details: z.string().max(150).optional().describe("Note on the payment"),
+        bankAccountId: z.number().int().optional().describe("Reconciliation bank account it was deposited to"),
+      },
+    },
+    async ({ transactionId, amount, date, method, methodDetails, details, bankAccountId }) => {
+      try {
+        const result = await client.financials.markTransactionPaid(transactionId, {
+          amount,
+          date,
+          method,
+          methodDetails,
+          details,
+          bankAccountId,
+        });
+        return toolSuccess({ markedPaid: true, ...result });
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
     "record_payment",
     {
       description: "Record a payment received against a tenant's balance or a specific invoice.",
@@ -180,7 +222,10 @@ export function registerExtraWriteTools(server: McpServer, client: TcClient): vo
         date: z.string().optional().describe("Payment date (MM/DD/YYYY)"),
         transactionId: z.number().int().optional().describe("Invoice/transaction ID being paid"),
         propertyId: z.number().int().optional(),
-        method: z.string().optional().describe("Payment method (cash, check, etc.)"),
+        method: z
+          .enum(Object.keys(PAYMENT_METHODS) as [string, ...string[]])
+          .optional()
+          .describe("Payment method"),
       },
     },
     async ({ amount, clientId, date, transactionId, propertyId, method }) => {
