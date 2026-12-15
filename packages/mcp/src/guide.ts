@@ -289,6 +289,8 @@ under ~1000 characters, and a single thread caps at ~15 outbound messages.
 - \`record_payment\` (\`amount\`, \`clientId\`, \`transactionId\`) - record a payment received
 - \`create_recurring_transaction\` - schedule a recurring rent charge or expense
 - \`list_recurring_transactions\`, \`list_payments\` (filter by \`clientId\`/\`propertyId\`)
+- \`get_owner_statement\` (\`propertyId\` or \`ownerId\`, optional \`from\`/\`to\`) - owner statement lines, totals and ending owner balance
+- \`owner_statement_export\` (same filters + \`format\` pdf|xlsx|csv) - the statement as a file (\`contentBase64\`); to email it to the owner, attach it with Gmail create_draft/send_message (TenantCloud has no email-to-owner for this report)
 - \`list_reconciliation_accounts\`, \`owner_balances\`, \`list_owner_agreements\`
 
 ### Leasing

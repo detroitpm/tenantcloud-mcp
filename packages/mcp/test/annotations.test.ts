@@ -9,6 +9,8 @@ describe("toolRisk", () => {
     ["owner_balances", "read"],
     ["company_pnl", "read"],
     ["tc_get", "read"],
+    ["owner_statement_export", "read"],
+    ["get_owner_statement", "read"],
     ["record_payment", "write"],
     ["mark_transaction_paid", "write"],
     ["create_maintenance_request", "write"],

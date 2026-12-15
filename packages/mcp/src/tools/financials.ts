@@ -366,4 +366,70 @@ export function registerFinancialsTools(server: McpServer, client: TcClient, cac
       }
     },
   );
+
+  // --- Owner statement (Reports > Owner statement) ---
+
+  const statementScope = {
+    propertyId: z.number().int().optional().describe("Property ID (give this or ownerId)"),
+    ownerId: z.number().int().optional().describe("Owner contact ID: all of that owner's properties"),
+    unitId: z.number().int().optional().describe("Limit to one unit"),
+    from: z.string().optional().describe("Period start (MM/DD/YYYY); omit from/to for all history"),
+    to: z.string().optional().describe("Period end (MM/DD/YYYY)"),
+  };
+
+  server.registerTool(
+    "get_owner_statement",
+    {
+      description:
+        "Read-only. A property owner's statement (Reports > Owner statement): every paid line with money in/out, " +
+        "plus beginning balance, totals and the ending owner balance. For a file to send, use owner_statement_export.",
+      inputSchema: statementScope,
+    },
+    async ({ propertyId, ownerId, unitId, from, to }) => {
+      try {
+        return toolSuccess(await client.ownerStatements.rows({ propertyId, ownerId, unitId, from, to }));
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
+
+  server.registerTool(
+    "owner_statement_export",
+    {
+      description:
+        "Download a property owner's statement as a file to send to the owner. format 'pdf' or 'xlsx' is " +
+        "TenantCloud's own report (the website's Download button); 'csv' is built from the statement rows with the " +
+        "same columns and a running owner balance. Returns filename, mimeType and contentBase64. To email it, pass " +
+        "contentBase64 as an attachment's content (with filename and mimeType) to the Gmail create_draft or " +
+        "send_message tool. TenantCloud has no email-to-owner option for this report.",
+      inputSchema: {
+        ...statementScope,
+        format: z.enum(["pdf", "xlsx", "csv"]).describe("File type"),
+        summary: z.boolean().optional().describe("pdf/xlsx only: the Summary tab instead of Details"),
+      },
+    },
+    async ({ propertyId, ownerId, unitId, from, to, format, summary }) => {
+      try {
+        const filter = { propertyId, ownerId, unitId, from, to };
+        const file =
+          format === "csv"
+            ? await client.ownerStatements.csv(filter)
+            : await client.ownerStatements.exportFile({ ...filter, format, summary });
+        const { base64, ...info } = file;
+        const meta: Record<string, unknown> = { ...info };
+        delete meta["rows"];
+        return {
+          content: [
+            {
+              type: "text" as const,
+              text: JSON.stringify({ ...meta, contentBase64: base64 }),
+            },
+          ],
+        };
+      } catch (error) {
+        return toolError(error);
+      }
+    },
+  );
 }

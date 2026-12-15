@@ -139,5 +139,13 @@ export {
   type TcPropertyEquipment,
   type TcPropertyKey,
 } from "./resources/portfolio.js";
+export {
+  OwnerStatementClient,
+  OWNER_STATEMENT_REPORT,
+  type OwnerStatement,
+  type OwnerStatementFile,
+  type OwnerStatementFilter,
+  type OwnerStatementRow,
+} from "./resources/ownerStatement.js";
 export { FileTokenStore } from "./store/fileTokenStore.js";
 export { SecureTokenStore, type SecureTokenStoreOptions } from "./store/secureTokenStore.js";
