@@ -18,6 +18,7 @@
  *   GET        /reports/transactions/{operating_statement|owner_statement|tax_preparation}
  *   GET        /owner/statistics/balances, /owner/reports, /invoices
  */
+import { toTcDate } from "../json.js";
 import { parseTransaction, type TcTransaction } from "../models.js";
 import {
   jsonApiBody,
@@ -28,6 +29,92 @@ import {
   type JsonApiRecord,
   type TcHttp,
 } from "./jsonApi.js";
+
+/**
+ * TenantCloud's numeric payment method codes (from the web app's payment
+ * method enum). Only these are offered in the manual "Mark as paid" form;
+ * the online ones (PayPal, Stripe, TenantCloud Payments, Cash App) are set by
+ * TenantCloud itself.
+ */
+export const PAYMENT_METHODS = {
+  other: 1,
+  cash: 2,
+  cashiers_check: 3,
+  check: 4,
+  credit_card: 5,
+  direct_deposit: 6,
+  electronic_payment: 7,
+  money_order: 8,
+  eft: 9,
+  ach: 10,
+} as const;
+
+export type PaymentMethodName = keyof typeof PAYMENT_METHODS;
+
+/** Methods whose form requires a reference (check / money order number). */
+const METHODS_NEEDING_DETAILS: ReadonlySet<number> = new Set([
+  PAYMENT_METHODS.cashiers_check,
+  PAYMENT_METHODS.check,
+  PAYMENT_METHODS.money_order,
+]);
+
+/**
+ * A payment method name ("check", "money order", "ACH") or code (4) -> the
+ * numeric code TenantCloud stores. null/undefined/"" -> null (no method).
+ */
+export function paymentMethodCode(method: string | number | null | undefined): number | null {
+  if (method === null || method === undefined || method === "") return null;
+  if (typeof method === "number") {
+    if (Object.values(PAYMENT_METHODS).includes(method as never)) return method;
+    throw new Error(`Unknown payment method code ${method}`);
+  }
+  const key = method.trim().toLowerCase().replace(/['\u2019]/g, "").replace(/[\s-]+/g, "_");
+  if (/^\d+$/.test(key)) return paymentMethodCode(Number(key));
+  const code = (PAYMENT_METHODS as Record<string, number>)[key];
+  if (code === undefined) {
+    throw new Error(
+      `Unknown payment method "${method}". Use one of: ${Object.keys(PAYMENT_METHODS).join(", ")}`,
+    );
+  }
+  return code;
+}
+
+/** Today as MM/DD/YYYY in Detroit (the portfolio's time zone). */
+function todayTc(now = new Date()): string {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Detroit",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).formatToParts(now);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  return `${get("month")}/${get("day")}/${get("year")}`;
+}
+
+export interface MarkPaidOptions {
+  /** Amount to apply; defaults to the full open balance. Cannot exceed it. */
+  amount?: number | undefined;
+  /** Payment date (any date spelling; sent as MM/DD/YYYY). Defaults to today. */
+  date?: string | undefined;
+  /** Method name or code; see PAYMENT_METHODS. */
+  method?: string | number | undefined;
+  /** Check / money order number etc. Required for check, cashier's check, money order. */
+  methodDetails?: string | undefined;
+  /** Note on the payment (max 150 chars). */
+  details?: string | undefined;
+  /** Reconciliation bank account to deposit into. */
+  bankAccountId?: number | undefined;
+}
+
+export interface MarkPaidResult {
+  transactionId: number;
+  amountApplied: number;
+  balanceBefore: number;
+  balanceAfter: number | null;
+  paidAfter: number | null;
+  statusAfter: unknown;
+  payment: unknown;
+}
 
 export class FinancialsClient {
   constructor(private readonly http: TcHttp) {}
@@ -277,10 +364,86 @@ export class FinancialsClient {
     };
     const iso = typeof payment["date"] === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(payment["date"]);
     if (iso) payment["date"] = `${iso[2]}/${iso[3]}/${iso[1]}`;
+    // TenantCloud stores the method as a number; the form never sends names.
+    payment["method"] = paymentMethodCode(payment["method"] as string | number | null | undefined);
     return this.http.request("POST", "/landlord/transactions/payments", {
       body: { payments: [payment] },
       signal,
     });
+  }
+
+  /**
+   * "Mark as paid": record a manual payment for an invoice's open balance, the
+   * way the web app's Mark as paid modal does (bulk-payment-pay-modal): one
+   * line per invoice in POST /landlord/transactions/payments with
+   * { amount, client_id, transaction_id, date, details, files, bank_account_id,
+   * method, method_details }. The payer (client_id) and the amount default to
+   * the transaction's own client and open balance. The transaction is read
+   * back afterwards so the caller sees the new balance/status.
+   */
+  async markTransactionPaid(
+    transactionId: number,
+    options: MarkPaidOptions = {},
+    signal?: AbortSignal,
+  ): Promise<MarkPaidResult> {
+    const before = parseJsonApiOne(
+      await this.http.request("GET", `/transactions/${transactionId}`, { signal }),
+    );
+    if (!before) throw new Error(`Transaction ${transactionId} not found`);
+    if (before["void_at"]) throw new Error(`Transaction ${transactionId} is void`);
+    const balance = Number(before["balance"] ?? 0);
+    if (!(balance > 0)) {
+      throw new Error(`Transaction ${transactionId} has no open balance (already paid)`);
+    }
+    const amount = options.amount ?? balance;
+    if (!(amount > 0)) throw new Error("amount must be greater than 0");
+    if (amount > balance + 1e-9) {
+      throw new Error(`amount ${amount} is more than the open balance ${balance}`);
+    }
+    const clientId = before["client_id"];
+    if (clientId === null || clientId === undefined) {
+      throw new Error(`Transaction ${transactionId} has no payer/payee (client_id)`);
+    }
+    const method = paymentMethodCode(options.method);
+    if (method !== null && METHODS_NEEDING_DETAILS.has(method) && !options.methodDetails) {
+      throw new Error("methodDetails (the check / money order number) is required for this method");
+    }
+    if (options.details && options.details.length > 150) {
+      throw new Error("details must be 150 characters or fewer");
+    }
+    let date = todayTc();
+    if (options.date) {
+      const tc = toTcDate(options.date);
+      if (!tc) throw new Error(`Invalid date "${options.date}" (use MM/DD/YYYY)`);
+      date = tc;
+    }
+
+    const payment = await this.recordPayment(
+      {
+        amount: Math.round(amount * 100) / 100,
+        client_id: Number(clientId),
+        transaction_id: transactionId,
+        date,
+        details: options.details ?? null,
+        bank_account_id: options.bankAccountId ?? null,
+        method,
+        method_details: method !== null && options.methodDetails ? options.methodDetails : null,
+      },
+      signal,
+    );
+
+    const after = parseJsonApiOne(
+      await this.http.request("GET", `/transactions/${transactionId}`, { signal }),
+    );
+    return {
+      transactionId,
+      amountApplied: Math.round(amount * 100) / 100,
+      balanceBefore: balance,
+      balanceAfter: after ? Number(after["balance"] ?? 0) : null,
+      paidAfter: after ? Number(after["paid"] ?? 0) : null,
+      statusAfter: after ? after["status"] : null,
+      payment,
+    };
   }
 
   bulkPayments(attributes: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> {
