@@ -33,6 +33,7 @@ import { LeasingClient } from "./resources/leasing.js";
 import { ProductivityClient } from "./resources/productivity.js";
 import { FilesClient } from "./resources/files.js";
 import { ContactsClient } from "./resources/contacts.js";
+import { OwnerStatementClient } from "./resources/ownerStatement.js";
 import { PortfolioClient } from "./resources/portfolio.js";
 
 export interface TcClientOptions {
@@ -71,6 +72,8 @@ export class TcClient implements TcHttp {
   readonly crm: ContactsClient;
   /** Per-property keys & locks and equipment. */
   readonly portfolio: PortfolioClient;
+  /** Owner statement rows, CSV and TenantCloud's PDF/XLSX export. */
+  readonly ownerStatements: OwnerStatementClient;
 
   constructor(tokenProvider: TcAuthTokenProvider, options: TcClientOptions = {}) {
     this.tokenProvider = tokenProvider;
@@ -93,6 +96,7 @@ export class TcClient implements TcHttp {
     this.files = new FilesClient(this);
     this.crm = new ContactsClient(this);
     this.portfolio = new PortfolioClient(this);
+    this.ownerStatements = new OwnerStatementClient(this, this.fetchImpl, this.crm);
   }
 
   async getUserInfo(signal?: AbortSignal): Promise<TcUserInfo | null> {

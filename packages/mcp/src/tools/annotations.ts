@@ -12,7 +12,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 export type ToolRisk = "read" | "write" | "risky";
 
 const READ_PREFIXES = ["list_", "get_", "find_"];
-const READ_NAMES = new Set(["owner_balances", "company_pnl", "tc_get"]);
+const READ_NAMES = new Set(["owner_balances", "company_pnl", "tc_get", "owner_statement_export"]);
 const RISKY_NAMES = new Set([
   "send_message",
   "message_lead",
