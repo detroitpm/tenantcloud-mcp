@@ -718,4 +718,48 @@ describe("mark transaction paid", () => {
 
     for (const c of [...fetchMock.mock.calls, ...paid.mock.calls]) expect(c[1].method).toBe("GET");
   });
+
+  it("marks an expense with no payee paid without a client_id, like past management fee payments", async () => {
+    const expense = (balance: number) =>
+      jsonResponse({
+        data: {
+          type: "transaction",
+          id: "901",
+          attributes: { client_id: null, amount: 140, paid: 140 - balance, balance, status: balance ? 0 : 1, void_at: null, category: "expense" },
+        },
+      });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(expense(140))
+      .mockResolvedValueOnce(jsonResponse([{ id: 2 }]))
+      .mockResolvedValueOnce(expense(0));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+
+    const result = await client.financials.markTransactionPaid(901, { date: "12/15/2026", method: "other" });
+
+    const body = JSON.parse(fetchMock.mock.calls[1]![1].body as string);
+    expect(body.payments[0]).not.toHaveProperty("client_id");
+    expect(body.payments[0]).toMatchObject({ amount: 140, transaction_id: 901, method: 1, date: "12/15/2026" });
+    expect(result).toMatchObject({ balanceBefore: 140, balanceAfter: 0 });
+  });
+
+  it("pays an expense to its payee when it has one", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ data: { type: "transaction", id: "902", attributes: { client_id: 55, balance: 100, category: "expense" } } }))
+      .mockResolvedValueOnce(jsonResponse([]))
+      .mockResolvedValueOnce(jsonResponse({ data: { type: "transaction", id: "902", attributes: { client_id: 55, balance: 0, category: "expense" } } }));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+    await client.financials.markTransactionPaid(902);
+    expect(JSON.parse(fetchMock.mock.calls[1]![1].body as string).payments[0].client_id).toBe(55);
+  });
+
+  it("still refuses an income invoice with no tenant, without posting", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValue(jsonResponse({ data: { type: "transaction", id: "903", attributes: { client_id: null, balance: 10, category: "income" } } }));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+    await expect(client.financials.markTransactionPaid(903)).rejects.toThrow(/no payer/);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

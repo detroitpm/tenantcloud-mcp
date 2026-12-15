@@ -174,9 +174,9 @@ export function registerExtraWriteTools(server: McpServer, client: TcClient): vo
     "mark_transaction_paid",
     {
       description:
-        "Mark a TenantCloud invoice/charge (or expense) as paid, like the website's 'Mark as paid': records a " +
-        "manual payment for the transaction's open balance from its own tenant/payee, then returns the new " +
-        "balance. Pass amount for a partial payment. Date defaults to today (MM/DD/YYYY). For check, " +
+        "Mark a TenantCloud invoice/charge or expense as paid, like the website's 'Mark as paid': records a " +
+        "manual payment for the transaction's open balance (an invoice from its tenant; an expense to its " +
+        "payee, or with no payee for fees like management fees), then returns the new balance. Pass amount for a partial payment. Date defaults to today (MM/DD/YYYY). For check, " +
         "cashiers_check or money_order give methodDetails (the check/money order number).",
       inputSchema: {
         transactionId: z.number().int().describe("Transaction (invoice) ID to mark paid"),
