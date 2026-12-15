@@ -373,12 +373,14 @@ export class FinancialsClient {
   }
 
   /**
-   * "Mark as paid": record a manual payment for an invoice's open balance, the
+   * "Mark as paid": record a manual payment for an invoice's (or expense's)
+   * open balance, the
    * way the web app's Mark as paid modal does (bulk-payment-pay-modal): one
    * line per invoice in POST /landlord/transactions/payments with
    * { amount, client_id, transaction_id, date, details, files, bank_account_id,
    * method, method_details }. The payer (client_id) and the amount default to
-   * the transaction's own client and open balance. The transaction is read
+   * the transaction's own client and open balance; an expense with no payee is
+   * paid with client_id left out. The transaction is read
    * back afterwards so the caller sees the new balance/status.
    */
   async markTransactionPaid(
@@ -400,9 +402,14 @@ export class FinancialsClient {
     if (amount > balance + 1e-9) {
       throw new Error(`amount ${amount} is more than the open balance ${balance}`);
     }
-    const clientId = before["client_id"];
-    if (clientId === null || clientId === undefined) {
-      throw new Error(`Transaction ${transactionId} has no payer/payee (client_id)`);
+    // Income is paid by its tenant, so it must have one. An expense is paid to
+    // its payee (vendor/contact) when it has one; expenses with no payee, such as
+    // management fees, are paid with no client at all, the way the web app's
+    // modal does it (client_id left out) and as past fee payments are stored.
+    const rawClient = before["client_id"];
+    const clientId = rawClient === null || rawClient === undefined || rawClient === "" ? null : Number(rawClient);
+    if (clientId === null && before["category"] !== "expense") {
+      throw new Error(`Transaction ${transactionId} has no payer (client_id)`);
     }
     const method = paymentMethodCode(options.method);
     if (method !== null && METHODS_NEEDING_DETAILS.has(method) && !options.methodDetails) {
@@ -421,7 +428,7 @@ export class FinancialsClient {
     const payment = await this.recordPayment(
       {
         amount: Math.round(amount * 100) / 100,
-        client_id: Number(clientId),
+        ...(clientId !== null ? { client_id: clientId } : {}),
         transaction_id: transactionId,
         date,
         details: options.details ?? null,
