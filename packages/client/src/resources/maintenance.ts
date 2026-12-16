@@ -5,6 +5,9 @@
  * Endpoints:
  *   GET/POST   /maintenance_requests
  *   GET/PATCH/DELETE /maintenance_requests/{id}
+ *              GET answers with a flat object (not JSON:API). PATCH takes a plain
+ *              body of the fields to change (title, text, status, priority, ...);
+ *              a JSON:API `{data:{attributes}}` body is accepted with 200 but ignored.
  *   PATCH      /maintenance_requests/{id} with plain `{files:[{id: "<string>"}]}` sets attachments
  *   POST       /maintenance_requests/validate
  *   POST       /maintenance_requests/{id}/resolve
@@ -89,6 +92,61 @@ export function parseMaintenanceRequest(raw: Record<string, unknown>): TcMainten
   };
 }
 
+/** The single-request endpoints answer with a flat object; tolerate JSON:API too. */
+function parseOneRequest(payload: unknown): TcMaintenanceRequest | null {
+  if (!payload || typeof payload !== "object") return null;
+  const obj = payload as Record<string, unknown>;
+  if ("data" in obj) {
+    const one = parseJsonApiOne(obj);
+    return one ? parseMaintenanceRequest(one) : null;
+  }
+  return "id" in obj ? parseMaintenanceRequest(obj) : null;
+}
+
+/** Fields the update tool can change, in TenantCloud's attribute names. */
+export interface MaintenanceUpdate {
+  title?: string | undefined;
+  text?: string | undefined;
+  status?: string | number | undefined;
+  priority?: string | number | undefined;
+  assignee_id?: number | undefined;
+  due?: string | undefined;
+}
+
+/** Raised when TenantCloud accepts an update but the re-read shows it did not stick. */
+export class MaintenanceUpdateNotSavedError extends Error {
+  constructor(
+    readonly id: number,
+    readonly fields: string[],
+    readonly stored: TcMaintenanceRequest | null,
+  ) {
+    super(
+      `TenantCloud answered OK but maintenance request ${id} did not save: ${fields.join(", ")} ` +
+        `still differ${fields.length === 1 ? "s" : ""} when read back`,
+    );
+    this.name = "MaintenanceUpdateNotSavedError";
+  }
+}
+
+function sameDay(a: Date | null, b: Date | null): boolean {
+  if (!a || !b) return a === b;
+  return a.toISOString().slice(0, 10) === b.toISOString().slice(0, 10);
+}
+
+/** Which requested fields the stored request does not match. */
+export function unsavedMaintenanceFields(wanted: MaintenanceUpdate, stored: TcMaintenanceRequest): string[] {
+  const bad: string[] = [];
+  if (wanted.title !== undefined && (stored.title ?? "") !== wanted.title) bad.push("title");
+  if (wanted.text !== undefined && (stored.text ?? "").trim() !== wanted.text.trim()) bad.push("text");
+  if (wanted.status !== undefined && stored.status !== parseMaintenanceStatus(wanted.status)) bad.push("status");
+  if (wanted.priority !== undefined && stored.priority !== parseMaintenancePriority(wanted.priority)) {
+    bad.push("priority");
+  }
+  if (wanted.assignee_id !== undefined && stored.assigneeId !== wanted.assignee_id) bad.push("assignee_id");
+  if (wanted.due !== undefined && !sameDay(stored.dueDate, parseTcDateOrNull(wanted.due))) bad.push("due");
+  return bad;
+}
+
 function toStr(value: unknown): string | null {
   if (value === null || value === undefined) return null;
   return String(value);
@@ -149,8 +207,7 @@ export class MaintenanceClient {
 
   async get(id: number, signal?: AbortSignal): Promise<TcMaintenanceRequest | null> {
     const payload = await this.http.request("GET", `/maintenance_requests/${id}`, { signal });
-    const one = parseJsonApiOne(payload);
-    return one ? parseMaintenanceRequest(one) : null;
+    return parseOneRequest(payload);
   }
 
   async create(
@@ -168,17 +225,30 @@ export class MaintenanceClient {
     return one ? parseMaintenanceRequest(one) : null;
   }
 
-  async update(
-    id: number,
-    attributes: Record<string, unknown>,
-    signal?: AbortSignal,
-  ): Promise<TcMaintenanceRequest | null> {
-    const payload = await this.http.request("PATCH", `/maintenance_requests/${id}`, {
-      body: jsonApiBody("maintenance_request", attributes, id),
-      signal,
-    });
-    const one = parseJsonApiOne(payload);
-    return one ? parseMaintenanceRequest(one) : null;
+  /**
+   * Change fields on a request, then read it back and throw
+   * MaintenanceUpdateNotSavedError if any requested field did not stick.
+   * TenantCloud wants a plain body here (a JSON:API body returns 200 and
+   * changes nothing) and numeric status/priority codes.
+   */
+  async update(id: number, changes: MaintenanceUpdate, signal?: AbortSignal): Promise<TcMaintenanceRequest> {
+    const body: Record<string, unknown> = {};
+    if (changes.title !== undefined) body["title"] = changes.title;
+    if (changes.text !== undefined) body["text"] = changes.text;
+    if (changes.status !== undefined) body["status"] = maintenanceStatusCode(changes.status) ?? changes.status;
+    if (changes.priority !== undefined) {
+      body["priority"] = maintenancePriorityCode(changes.priority) ?? changes.priority;
+    }
+    if (changes.assignee_id !== undefined) body["assignee_id"] = changes.assignee_id;
+    if (changes.due !== undefined) body["due"] = changes.due;
+    if (Object.keys(body).length === 0) throw new Error("Nothing to update: give at least one field");
+
+    await this.http.request("PATCH", `/maintenance_requests/${id}`, { body, signal });
+    const stored = await this.get(id, signal);
+    if (!stored) throw new MaintenanceUpdateNotSavedError(id, Object.keys(body), null);
+    const unsaved = unsavedMaintenanceFields(changes, stored);
+    if (unsaved.length > 0) throw new MaintenanceUpdateNotSavedError(id, unsaved, stored);
+    return stored;
   }
 
   /** IDs of the files currently attached to a request. */

@@ -95,8 +95,11 @@ export {
 } from "./resources/messaging.js";
 export {
   MaintenanceClient,
+  MaintenanceUpdateNotSavedError,
   parseMaintenanceRequest,
+  unsavedMaintenanceFields,
   type MaintenanceListOptions,
+  type MaintenanceUpdate,
   type TcMaintenanceRequest,
 } from "./resources/maintenance.js";
 export {
