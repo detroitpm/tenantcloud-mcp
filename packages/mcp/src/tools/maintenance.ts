@@ -166,7 +166,10 @@ export function registerMaintenanceTools(
   server.registerTool(
     "update_maintenance_request",
     {
-      description: "Update fields on an existing maintenance request.",
+      description:
+        "Update fields on an existing maintenance request. Only the fields you give change. " +
+        "text is the full HTML description and replaces the old one, so read the request first and send the whole new text. " +
+        "The request is read back after saving; if a field did not stick, this returns an error naming it.",
       inputSchema: {
         id: z.number().int().describe("Maintenance request ID"),
         title: z.string().optional(),
@@ -182,11 +185,15 @@ export function registerMaintenanceTools(
     },
     async ({ id, title, text, status, priority, assigneeId, due }) => {
       try {
-        const updated = await client.maintenance.update(
-          id,
-          compact({ title, text, status, priority, assignee_id: assigneeId, due }),
-        );
-        return toolSuccess({ updated: true, request: updated });
+        const updated = await client.maintenance.update(id, {
+          title,
+          text,
+          status,
+          priority,
+          assignee_id: assigneeId,
+          due,
+        });
+        return toolSuccess({ updated: true, verified: true, request: updated });
       } catch (error) {
         return toolError(error);
       }

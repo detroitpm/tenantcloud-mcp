@@ -150,6 +150,44 @@ describe("TcClient write paths", () => {
     expect(JSON.parse(init.body as string)).toEqual({ tenants: [], title: "X", property_id: 10 });
   });
 
+  it("PATCHes a plain body to update a maintenance request and verifies by reading back", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ id: 9, title: "New", text: "<p>B</p>", status: 2 }))
+      .mockResolvedValueOnce(jsonResponse({ id: 9, title: "New", text: "<p>B</p>", status: 2, priority: 2 }));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+
+    const updated = await client.maintenance.update(9, { title: "New", text: "<p>B</p>", status: "in_progress" });
+
+    expect(updated.title).toBe("New");
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect(url).toBe("https://api.tenantcloud.com/maintenance_requests/9");
+    expect(init.method).toBe("PATCH");
+    // Plain body with the numeric status code, not a JSON:API envelope
+    expect(JSON.parse(init.body as string)).toEqual({ title: "New", text: "<p>B</p>", status: 2 });
+    const [getUrl, getInit] = fetchMock.mock.calls[1]!;
+    expect(getUrl).toBe("https://api.tenantcloud.com/maintenance_requests/9");
+    expect(getInit.method).toBe("GET");
+  });
+
+  it("throws when a maintenance update is accepted but does not stick", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonResponse({ id: 9, title: "Old", text: "<p>A</p>" }))
+      .mockResolvedValueOnce(jsonResponse({ id: 9, title: "Old", text: "<p>A</p>" }));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+
+    await expect(client.maintenance.update(9, { text: "<p>B</p>" })).rejects.toThrow(/did not save: text/);
+  });
+
+  it("reads a single maintenance request from the flat GET answer", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ id: 9, title: "T", status: 1, priority: 2 }));
+    const client = new TcClient(new StaticTokenProvider("tok"), { fetch: fetchMock });
+
+    const item = await client.maintenance.get(9);
+    expect(item).toMatchObject({ id: 9, title: "T", status: "new", priority: "normal" });
+  });
+
   it("uploads a file as multipart and attaches it while keeping existing files", async () => {
     const fetchMock = vi
       .fn()
