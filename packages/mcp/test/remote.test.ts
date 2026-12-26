@@ -62,6 +62,30 @@ describe("VaultTokenProvider", () => {
     }
   });
 
+  it("uses the vault's refresh token when another provider rotated it", async () => {
+    const store = new MemoryRemoteStore();
+    const user = await store.upsertUser("c@b.co", "x");
+    const save = (accessToken: string, refreshToken: string) =>
+      store.saveVault(user.id, sealTokenSet({ accessToken, refreshToken, fingerprint: "fp" }, VAULT_KEY));
+    const first = fakeJwt(3600);
+    await save(first, "r1");
+    const provider = new VaultTokenProvider(user.id, store, VAULT_KEY);
+    expect(await provider.getToken()).toBe(first);
+
+    // Another session rotated the chain; r1 is now dead.
+    const second = fakeJwt(7200);
+    await save(second, "r2");
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      await provider.onTokenRejected(first);
+      expect(await provider.getToken()).toBe(second);
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("returns null (signed out) when there is no vault entry", async () => {
     const store = new MemoryRemoteStore();
     const provider = new VaultTokenProvider(99, store, VAULT_KEY);

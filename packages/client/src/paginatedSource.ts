@@ -17,7 +17,15 @@ export type PageGetter<T> = (
   pageNo: number,
   extraUrl: string,
   signal?: AbortSignal,
+  take?: number,
 ) => Promise<Page<T>>;
+
+/**
+ * Page size asked for with `take`. Without it TenantCloud sends 12 rows a page,
+ * which turns one list into dozens of requests. The server may cap it lower
+ * (leases stop at 50), so paging still follows the reported total.
+ */
+export const MAX_PAGE_SIZE = 200;
 
 export class PaginatedSource<T> {
   constructor(
@@ -25,22 +33,22 @@ export class PaginatedSource<T> {
     protected readonly extraUrl: string = "",
   ) {}
 
-  getPage(pageNo = 1, signal?: AbortSignal): Promise<Page<T>> {
-    return this.pageGetter(pageNo, this.extraUrl, signal);
+  getPage(pageNo = 1, signal?: AbortSignal, take?: number): Promise<Page<T>> {
+    return this.pageGetter(pageNo, this.extraUrl, signal, take);
   }
 
   /**
    * Fetches pages until the server-reported total is reached or the number of
-   * collected entries exceeds maxResults. Like the C# version, the result may
-   * overshoot maxResults by up to one page.
+   * collected entries reaches maxResults. Never returns more than maxResults.
    */
   async getAll(maxResults = 300, signal?: AbortSignal): Promise<T[]> {
     const result: T[] = [];
+    const take = Math.min(Math.max(maxResults, 1), MAX_PAGE_SIZE);
     let pageNo = 1;
 
-    while (result.length <= maxResults) {
+    while (result.length < maxResults) {
       signal?.throwIfAborted();
-      const { entries, totalEntries } = await this.getPage(pageNo++, signal);
+      const { entries, totalEntries } = await this.getPage(pageNo++, signal, take);
       result.push(...entries);
 
       if (result.length >= totalEntries || entries.length === 0) {
@@ -48,7 +56,7 @@ export class PaginatedSource<T> {
       }
     }
 
-    return result;
+    return result.slice(0, maxResults);
   }
 
   protected withExtra(extra: string): this {
