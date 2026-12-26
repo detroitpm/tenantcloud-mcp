@@ -7,6 +7,8 @@ import {
 } from "tenantcloud-client";
 
 const CACHE_TTL_MS = 5 * 60_000;
+/** High enough to name every record; at 200 a page this stays a few requests. */
+const CACHE_MAX_RECORDS = 5_000;
 
 /** Caches properties, units, and contacts for fast ID-to-name resolution. */
 export class EntityCache {
@@ -62,9 +64,9 @@ export class EntityCache {
 
   private async loadCache(): Promise<void> {
     const [properties, units, contacts] = await Promise.all([
-      this.client.properties.getAll(),
-      this.client.units.getAll(),
-      this.client.contacts.getAll(),
+      this.client.properties.getAll(CACHE_MAX_RECORDS),
+      this.client.units.getAll(CACHE_MAX_RECORDS),
+      this.client.contacts.getAll(CACHE_MAX_RECORDS),
     ]);
 
     this.properties = new Map(properties.map((p) => [p.id, p]));

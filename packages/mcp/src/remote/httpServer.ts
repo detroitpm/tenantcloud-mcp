@@ -6,6 +6,7 @@ import { requireBearerAuth } from "@modelcontextprotocol/sdk/server/auth/middlew
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { TcClient } from "tenantcloud-client";
+import { EntityCache } from "../entityCache.js";
 import { createServer } from "../server.js";
 import { randomInviteCode, safeEqual, sha256hex } from "./crypto.js";
 import { VaultOAuthProvider, TC_SCOPE } from "./oauthProvider.js";
@@ -108,6 +109,7 @@ export function createRemoteApp(options: RemoteAppOptions): express.Express {
       return;
     }
     await store.saveVault(user.id, sealTokenSet({ accessToken, refreshToken, fingerprint }, vaultKey));
+    tenantCloud.delete(user.id);
     res.status(200).json({ paired: true, email: user.email });
   });
 
@@ -140,6 +142,7 @@ export function createRemoteApp(options: RemoteAppOptions): express.Express {
       return;
     }
     await store.deleteVault(user.id);
+    tenantCloud.delete(user.id);
     // Sign them out of Claude right away, not when their token expires.
     await store.deleteGrantsForUser(user.id);
     // Rotate the invite code hash so existing code can no longer pair or sign in.
@@ -150,6 +153,19 @@ export function createRemoteApp(options: RemoteAppOptions): express.Express {
   app.get("/healthz", (_req, res) => {
     res.status(200).json({ ok: true });
   });
+
+  // One TenantCloud client per user, shared by all of that user's sessions, so
+  // the request limit and the name lookups are too. Never shared across users.
+  const tenantCloud = new Map<number, { client: TcClient; cache: EntityCache }>();
+  const tenantCloudFor = (userId: number) => {
+    let entry = tenantCloud.get(userId);
+    if (!entry) {
+      const client = new TcClient(new VaultTokenProvider(userId, store, vaultKey));
+      entry = { client, cache: new EntityCache(client) };
+      tenantCloud.set(userId, entry);
+    }
+    return entry;
+  };
 
   // The protected MCP endpoint.
   const bearer = requireBearerAuth({
@@ -200,8 +216,8 @@ export function createRemoteApp(options: RemoteAppOptions): express.Express {
       }
     };
 
-    const tcClient = new TcClient(new VaultTokenProvider(userId, store, vaultKey));
-    const server = createServer(tcClient);
+    const { client, cache } = tenantCloudFor(userId);
+    const server = createServer(client, { cache });
     // Cast: the SDK's transport declares `onclose: (() => void) | undefined`,
     // which exactOptionalPropertyTypes rejects against Transport's `onclose?`.
     await server.connect(transport as Parameters<typeof server.connect>[0]);

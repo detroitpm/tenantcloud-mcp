@@ -31,10 +31,12 @@ export interface ServerOptions {
    * path). Only the local stdio server sets it; the hosted server must not.
    */
   allowLocalFiles?: boolean | undefined;
+  /** Name lookups to share with other sessions of the SAME user. */
+  cache?: EntityCache | undefined;
 }
 
 export function createServer(client: TcClient, options: ServerOptions = {}): McpServer {
-  const cache = new EntityCache(client);
+  const cache = options.cache ?? new EntityCache(client);
 
   const server = new McpServer(
     { name: "tc-mcp", version: VERSION },

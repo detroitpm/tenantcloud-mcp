@@ -44,8 +44,12 @@ export class VaultTokenProvider implements TcAuthTokenProvider {
         return this.cached.accessToken;
       }
 
-      const stored = this.cached ?? (await this.loadFromVault());
+      // Always from the vault, never from `cached`: the keep-alive or another
+      // session may have rotated the refresh token, and reusing an old one can
+      // end the whole chain.
+      const stored = await this.loadFromVault();
       if (!stored) {
+        this.cached = null;
         return null;
       }
 
@@ -70,7 +74,12 @@ export class VaultTokenProvider implements TcAuthTokenProvider {
       if (this.cached?.accessToken !== rejectedToken) {
         return;
       }
-      const refreshed = await refreshTokens(this.cached, API_URL, signal);
+      const stored = await this.loadFromVault();
+      if (stored && stored.accessToken !== rejectedToken) {
+        this.cached = stored; // already rotated elsewhere; getToken() takes it from here
+        return;
+      }
+      const refreshed = stored && (await refreshTokens(stored, API_URL, signal));
       if (refreshed) {
         await this.persist(refreshed);
         this.cached = refreshed;

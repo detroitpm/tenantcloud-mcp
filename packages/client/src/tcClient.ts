@@ -19,6 +19,7 @@ import {
   type Page,
   type PageGetter,
 } from "./paginatedSource.js";
+import { RateLimiter, type RateLimitOptions } from "./rateLimit.js";
 import {
   JsonApiResourceClient,
   withQuery,
@@ -41,6 +42,8 @@ export interface TcClientOptions {
   baseUrl?: string;
   /** Custom fetch implementation (for testing). */
   fetch?: typeof fetch;
+  /** Request pacing and 429 handling. */
+  rateLimit?: RateLimitOptions;
 }
 
 const USER_AGENT = "tenantcloud-client-ts/0.2";
@@ -49,6 +52,7 @@ export class TcClient implements TcHttp {
   private readonly tokenProvider: TcAuthTokenProvider;
   private readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly limiter: RateLimiter;
 
   readonly contacts: ContactsSource;
   readonly properties: PropertiesSource;
@@ -79,6 +83,7 @@ export class TcClient implements TcHttp {
     this.tokenProvider = tokenProvider;
     this.baseUrl = (options.baseUrl ?? "https://api.tenantcloud.com/").replace(/\/?$/, "/");
     this.fetchImpl = options.fetch ?? fetch;
+    this.limiter = new RateLimiter(options.rateLimit);
 
     this.contacts = new ContactsSource(this.makePageGetter("contacts", parseContact));
     this.properties = new PropertiesSource(this.makePageGetter("properties", parseProperty));
@@ -121,7 +126,11 @@ export class TcClient implements TcHttp {
     options: RequestOptions = {},
   ): Promise<T> {
     const uri = withQuery(path.replace(/^\//, ""), options.query);
-    const response = await this.send(method, uri, options.body, options.signal);
+    const response = await this.limiter.run(
+      method,
+      () => this.send(method, uri, options.body, options.signal),
+      options.signal,
+    );
     return (await this.parse(response)) as T;
   }
 
@@ -138,8 +147,9 @@ export class TcClient implements TcHttp {
     endpoint: string,
     parse: (raw: Record<string, unknown>) => T,
   ): PageGetter<T> {
-    return async (pageNo, extraUrl, signal): Promise<Page<T>> => {
-      const url = `${endpoint}?page=${pageNo}${extraUrl}`;
+    return async (pageNo, extraUrl, signal, take): Promise<Page<T>> => {
+      const size = take === undefined ? "" : `&take=${take}`;
+      const url = `${endpoint}?page=${pageNo}${size}${extraUrl}`;
       const payload = (await this.request("GET", url, { signal })) as {
         data?: Array<{ id?: unknown; attributes?: Record<string, unknown> | null }> | null;
         meta?: { pagination?: { total?: number } | null } | null;
